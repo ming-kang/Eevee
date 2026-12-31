@@ -77,6 +77,45 @@ test("Tree scopes keep same-named roots distinct and expand by workspace and ful
     1,
   );
 });
+test("project work root is browsable with zero external roots and labeled without its raw key", () => {
+  const work = { key: "work", path: "/state/work", binding: 1 } as const;
+  const workSnapshots: WorkspaceTreeSnapshot[] = [
+    {
+      workspace: "work",
+      rootName: "work",
+      paths: ["notes/todo.md", "index.ts"],
+      truncated: false,
+      total: 2,
+      hidden: [],
+    },
+  ];
+  const alone = buildIndex([work], workSnapshots, [], undefined, undefined, "项目文件");
+  assert.deepEqual(
+    visibleRows(alone, undefined, new Set(), false).map((row) => row.id),
+    ["work/"],
+  );
+  const open = new Set(parents({ workspace: "work", path: "notes/todo.md" }));
+  const expanded = visibleRows(alone, "work", open, false);
+  assert.deepEqual(
+    expanded.map((row) => row.name),
+    ["notes", "todo.md", "index.ts"],
+  );
+  assert.equal(alone.rows.get("work/")?.name, "项目文件");
+  assert.equal(fileMatches(alone, undefined, false, "todo")[0]?.workspace, "work");
+
+  const mixed = buildIndex(
+    [...roots, work],
+    [...snapshots, ...workSnapshots],
+    git,
+    undefined,
+    undefined,
+    "项目文件",
+  );
+  assert.equal(mixed.rows.get("work/notes/todo.md")?.label, "项目文件/notes/todo.md");
+  assert.ok(!mixed.changes.some((row) => row.workspace === "work"));
+  assert.equal(fileMatches(mixed, "work", false, "todo").length, 1);
+});
+
 test("Root labels retain drive letters when the entire directory suffix matches", () => {
   const index = buildIndex(
     [...roots, { key: "ws-c", path: "D:\\Projects\\source", binding: 3 }],

@@ -1,4 +1,4 @@
-import type { ProjectId } from "@eevee/protocol";
+import { isWorkspaceKey, type ProjectId } from "@eevee/protocol";
 import { useSyncExternalStore } from "react";
 import { type FileRef, rowId } from "./tree-model.ts";
 
@@ -32,7 +32,7 @@ export function draftStorage(storage: () => Storage) {
           value &&
           typeof value.text === "string" &&
           typeof value.path === "string" &&
-          /^ws-[0-9a-z]+$/.test(value.workspace) &&
+          isWorkspaceKey(value.workspace) &&
           Number.isSafeInteger(value.binding) &&
           Number.isFinite(value.mtimeMs) &&
           typeof value.sha256 === "string" &&

@@ -25,6 +25,7 @@ const state: ProjectsSnapshot = {
     id,
     title: id,
     workspaces: [{ key: "ws-1", binding: 1, path: "/work" }],
+    workDir: `/projects/${id}/work`,
     workspaceRevision: 1,
     createdAt: 1,
     updatedAt: 1,

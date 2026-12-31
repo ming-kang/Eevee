@@ -29,7 +29,7 @@ import type {
   WorkerId,
   WorkerTarget,
 } from "@eevee/protocol";
-import { extractContentText } from "@eevee/protocol";
+import { extractContentText, projectFileRoots } from "@eevee/protocol";
 import { isRetryTaskSleep } from "./agent-state.ts";
 import { createCompactionCheckpoint } from "./compaction-checkpoint.ts";
 import { waitForIdleCompaction } from "./compaction-pressure.ts";
@@ -249,7 +249,7 @@ export class ProjectRuntime {
       );
 
       const reportError = this.#deps.onError === undefined ? {} : { onError: this.#deps.onError };
-      const files = new ProjectFiles(harness, () => this.#config().workspaces, this.#deps);
+      const files = new ProjectFiles(harness, () => projectFileRoots(this.#config()), this.#deps);
       this.#files = files;
       this.#events = await ProjectStateTracker.open(harness, this.projectId, {
         files,
@@ -523,8 +523,7 @@ export class ProjectRuntime {
   }
 
   #envForTarget(targetCwd: string | undefined): NodeExecutionEnv {
-    const primary = this.#config().workspaces[0].path;
-    const cwd = targetCwd === undefined ? primary : resolve(primary, targetCwd);
+    const cwd = resolve(this.#config().workDir, targetCwd ?? ".");
     let environment = this.#environments.get(cwd);
     if (environment === undefined) {
       environment = createManagedExecutionEnv({ cwd });

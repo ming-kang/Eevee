@@ -102,6 +102,7 @@ test("an explicit project removal wins over an in-flight list and delayed summar
           updatedAt: 1,
           workspaceRevision: 1,
           workspaces: [{ key: "ws-1", path: "/tmp", binding: 1 }],
+          workDir: `/tmp/${id}/work`,
         })),
         unreadable: [],
       };

@@ -18,6 +18,7 @@ import {
   type AgentRole,
   DEFAULT_DISABLED_TOOLS,
   formatEeveeRef,
+  projectFileRoots,
   type ToolsSettings,
   type Workspace,
   type WorkspaceKey,
@@ -238,11 +239,13 @@ export function rolePromptParts(
     sections: [
       dateSection(),
       section("project", ({ conversationId }) => {
-        const { title, workspaces } = config();
-        if (options.onRequest) prompts.set(conversationId, workspaces);
+        const project = config();
+        const { workspaces, title, workDir } = project;
+        if (options.onRequest) prompts.set(conversationId, projectFileRoots(project));
         return [
           `Project: ${title}`,
-          "Workspaces:",
+          `Project files: ${formatEeveeRef({ kind: "file", workspace: "work", path: "" })}: ${workDir}`,
+          ...(workspaces.length ? ["Workspaces:"] : []),
           ...workspaces.map(({ key, path }) => {
             const ref = formatEeveeRef({ kind: "file", workspace: key, path: "" });
             return `- ${ref}: ${path}`;

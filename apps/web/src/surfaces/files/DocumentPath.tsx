@@ -1,3 +1,4 @@
+import { projectFileRoots } from "@eevee/protocol";
 import { LocateFixed } from "lucide-react";
 import { runAction } from "../../lib/workbench-actions.ts";
 import { rootLabels, rootPrefix } from "../../lib/workspace-labels.ts";
@@ -9,9 +10,10 @@ import { revealFile } from "./workspace.ts";
 
 export function DocumentPath({ id }: { id: DocumentId }) {
   const t = useLabels();
-  const roots = useProjects().projects.find((item) => item.id === id.projectId)?.workspaces;
+  const project = useProjects().projects.find((item) => item.id === id.projectId);
+  const roots = project ? projectFileRoots(project) : undefined;
   const prefix = rootPrefix(
-    roots && roots.length > 1 ? rootLabels(roots).get(id.workspace) : undefined,
+    roots && roots.length > 1 ? rootLabels(roots, t.projectFiles).get(id.workspace) : undefined,
   );
   const path = prefix + id.path;
   const nameIndex = id.path.lastIndexOf("/") + 1;

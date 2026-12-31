@@ -1,4 +1,3 @@
-import { resolve } from "node:path";
 import type { Models } from "@earendil-works/pi-ai";
 import type { AgentChange, CompactionSettings, Registry } from "@earendil-works/pi-durable";
 import type { ModelChoice } from "@eevee/agent";
@@ -52,7 +51,7 @@ export class WorkerLauncher {
         `Worker profile "${profileId}" references unknown model ${model.provider}/${model.modelId}.`,
       );
     }
-    const cwd = resolve(config.workspaces[0].path);
+    const cwd = config.workDir;
     await this.#deps.assertReady?.("worker", { cwd, profile: profileId, model });
     const compaction = roleCompaction(
       "worker",

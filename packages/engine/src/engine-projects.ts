@@ -31,6 +31,7 @@ import {
   type ProjectFileTreeResponse,
   type ProjectId,
   type ProjectSummary,
+  projectFileRoots,
   type ResolveProjectFileQuery,
   type ResolveProjectFileResponse,
   type SendMessageRequest,
@@ -39,7 +40,12 @@ import {
 } from "@eevee/protocol";
 import { ProjectBlobStore } from "./conversation-blobs.ts";
 import { decodeCursor, encodeCursor } from "./cursor.ts";
-import { createProjectDirectory, type DataDirLayout, projectPaths } from "./data-dir.ts";
+import {
+  createProjectDirectory,
+  type DataDirLayout,
+  projectDirectoryExists,
+  projectPaths,
+} from "./data-dir.ts";
 import { commitConfig } from "./engine-config.ts";
 import { EngineError, guardAsync, guardSync } from "./engine-error.ts";
 import { expandMessageSkills } from "./engine-skills.ts";
@@ -145,7 +151,7 @@ async function prepareMessageContent(
     text: expandedText,
     requestId: request.requestId,
     ...(original.attachments && { attachments: original.attachments }),
-    workspaces: project.workspaces,
+    workspaces: projectFileRoots(project),
     model,
   });
   if (deps.requireProject(projectId).workspaceRevision !== project.workspaceRevision)
@@ -174,6 +180,15 @@ export function createProjectsHandle(deps: ProjectOpsDeps) {
   const assets = createProjectAssets(deps);
   const inputQueue = new KeyedSerialQueue();
   const blobStores = new Map<ProjectId, ProjectBlobStore>();
+
+  function fileRoots(projectId: ProjectId) {
+    const project = deps.requireProject(projectId);
+    if (!projectDirectoryExists(project.workDir))
+      throw new EngineError("workspace_missing", "Project files directory is missing", {
+        params: { path: project.workDir },
+      });
+    return projectFileRoots(project);
+  }
 
   function conversationBlobs(projectId: ProjectId): ProjectBlobStore {
     deps.requireProject(projectId);
@@ -241,23 +256,25 @@ export function createProjectsHandle(deps: ProjectOpsDeps) {
       return { ok: true, id: projectId };
     }),
 
+    fileRoots,
+
     listFiles: async (
       projectId: ProjectId,
       { workspace, q = "", limit }: ProjectFilesQuery,
     ): Promise<ListProjectFilesResponse> => {
-      const { workspaces } = deps.requireProject(projectId);
+      const workspaces = fileRoots(projectId);
       const searched =
         workspace === undefined ? workspaces : [requireWorkspace(workspaces, workspace)];
       return { files: await deps.workspaceIndex.search(searched, q, limit) };
     },
 
-    listDirectory: createDirectoryBrowser(deps.requireProject),
+    listDirectory: createDirectoryBrowser((id) => ({ workspaces: fileRoots(id) })),
 
     listFileTree: async (
       projectId: ProjectId,
       query: ProjectFileTreeQuery,
     ): Promise<ProjectFileTreeResponse> =>
-      deps.workspaceIndex.listTree(deps.requireProject(projectId).workspaces, query),
+      deps.workspaceIndex.listTree(fileRoots(projectId), query),
 
     resolveFile: async (
       projectId: ProjectId,
@@ -265,7 +282,7 @@ export function createProjectsHandle(deps: ProjectOpsDeps) {
     ): Promise<ResolveProjectFileResponse> => {
       const deleted = source.diff ? isDeletedWorkspaceFile : undefined;
       if (source.workspace !== undefined || origin === undefined)
-        return resolveWorkspaceRef(deps.requireProject(projectId).workspaces, source, deleted);
+        return resolveWorkspaceRef(fileRoots(projectId), source, deleted);
       const match = await pool.withProject(projectId, (project) =>
         project.fileTarget(origin, source),
       );
@@ -273,7 +290,7 @@ export function createProjectsHandle(deps: ProjectOpsDeps) {
         throw new EngineError("file_not_found", `Workspace file not found: ${source.path}`, {
           params: { path: source.path },
         });
-      const { workspaces } = deps.requireProject(projectId);
+      const workspaces = fileRoots(projectId);
       const { target, location } = match;
       if (location && workspaceRoot(workspaces, target.workspace)?.binding === location.binding)
         return workspaceFileResponse(workspaces, location);

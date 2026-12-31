@@ -1,3 +1,4 @@
+import { readdirSync } from "node:fs";
 import { mkdir } from "node:fs/promises";
 import { join } from "node:path";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
@@ -184,6 +185,15 @@ export class ProjectPool {
     this.#deps.requireProject(projectId);
     const paths = prepareProjectDirectory(this.#deps.layout, projectId);
     checkSession(paths.dir, projectId, this.#deps.store.sessionInitialized(projectId));
+    if (readdirSync(paths.workDir).length) {
+      throw new EngineError(
+        "project_files_present",
+        `Move files out of ${paths.workDir} before deleting this project.`,
+        {
+          params: { path: paths.workDir },
+        },
+      );
+    }
     const deletion = this.#deps.store.markProjectDeleting(projectId);
     if (!deletion) throw new EngineError("project_not_found", `Unknown project ${projectId}`);
     const open = this.#retire(projectId);

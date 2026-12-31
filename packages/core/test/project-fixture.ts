@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdir, mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import { BACKGROUND_CONTEXT, type Context } from "@earendil-works/chord/context";
@@ -81,7 +81,7 @@ type ProjectConfigCell = ProjectConfigSource & {
 function resolveTestConfig(input: TestProjectConfigInput): ProjectConfig {
   return {
     ...input,
-    title: input.title ?? basename(input.workspaces[0].path),
+    title: input.title ?? basename(input.workspaces[0]?.path ?? input.workDir),
     limits: resolveProjectLimits(input.limits ?? {}),
   };
 }
@@ -339,7 +339,7 @@ export type ProjectFixture = Awaited<ReturnType<typeof openTestProject>>;
 
 type OpenTestProjectOptions = {
   readonly prefix?: string;
-  readonly setup?: (dir: string) => Promise<void>;
+  readonly setup?: (dir: string, workDir: string) => Promise<void>;
   readonly faux?: FauxProviderHandle;
   readonly config?:
     | Partial<TestProjectConfigInput>
@@ -350,7 +350,9 @@ type OpenTestProjectOptions = {
 
 export async function openTestProject(options: OpenTestProjectOptions = {}) {
   const dir = await mkdtemp(join(tmpdir(), options.prefix ?? "eevee-core-test-"));
-  await options.setup?.(dir);
+  const workDir = join(dir, "work");
+  await mkdir(workDir);
+  await options.setup?.(dir, workDir);
   const modelId = "faux-1";
   const faux = options.faux ?? fauxProvider({ models: [{ id: modelId }] });
   const models = createModels();
@@ -359,6 +361,7 @@ export async function openTestProject(options: OpenTestProjectOptions = {}) {
   const storage = new MemoryStorage();
   const slot = { provider: faux.provider.id, modelId };
   const config = createProjectConfigCell({
+    workDir,
     workspaces: roots(dir),
     modelSlots: { router: slot, workers: { Balanced: slot } },
     ...(typeof options.config === "function" ? options.config(dir) : options.config),
@@ -375,6 +378,7 @@ export async function openTestProject(options: OpenTestProjectOptions = {}) {
   let project = await open();
   return {
     dir,
+    workDir,
     faux,
     config,
     storage,

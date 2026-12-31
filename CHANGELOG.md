@@ -7,6 +7,7 @@ Releases use `YY.MMDD.N` (UTC date and daily release number).
 **Before switching builds:** Stop the Engine and back up your data. Use a new `EEVEE_HOME` and fresh browser site data. This build does not migrate older development data.
 
 ### Added
+- Start a project without choosing a folder. Each project has its own files, separate from any linked workspaces. Move those files out before deleting the project.
 - Interactive replies can include diagrams with draggable points, live formulas, step-by-step playback, calendars and time zone conversions.
 - Switch a chart to a table to inspect exact values. Scatter plots let you pick points even when they share an x value.
 - Compare two drafts, edit the revision in place and carry it into the composer. If a control breaks, you can expand the error and quote it in your next message.

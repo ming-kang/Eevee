@@ -188,7 +188,7 @@ test("both roles share one live project instruction without changing built-in gu
   const before = await Promise.all(conversations.map((conv) => prompt(project, conv)));
   for (const { sections } of before) {
     assert.equal(sections.get("shared-instructions"), "Shared rule from config.");
-    assert.match(sections.get("project") ?? "", /^Project: .+\nWorkspaces:\n- /);
+    assert.match(sections.get("project") ?? "", /^Project: .+\nProject files: .+\nWorkspaces:\n- /);
     for (const { key, path } of config.current().workspaces) {
       assert.ok(sections.get("project")?.includes(`- eevee:file/?workspace=${key}: ${path}`));
     }

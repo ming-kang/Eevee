@@ -54,8 +54,10 @@ export async function finishProjectDeletion(
       if (!projectDirectoryExists(layout.trashDir)) mkdirSync(layout.trashDir);
       renameSync(source, target);
     }
+    const workDir = join(target, "work");
+    if (projectDirectoryExists(workDir)) rmdirSync(workDir);
     for (const name of projectContents(target)) {
-      if (name === OWNER_FILE || name.startsWith(PROJECT_DB_FILE)) continue;
+      if (name === "work" || name === OWNER_FILE || name.startsWith(PROJECT_DB_FILE)) continue;
       await rm(join(target, name), { recursive: true, maxRetries: 10, retryDelay: 100 });
     }
     if (remaining() !== target) throw new Error(`Project path changed during cleanup: ${id}`);

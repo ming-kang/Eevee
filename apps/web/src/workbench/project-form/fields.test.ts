@@ -24,7 +24,9 @@ test("workspace changes never silently inherit the identity of a different folde
     { path: "D:\\other" },
   ]);
   assert.ok(workspaceEdits([row, { id: 2, value: current.path }]).issues[2]);
-  assert.ok(workspaceEdits(workspaceRows()).issues[0]);
+  assert.deepEqual(workspaceRows([]), []);
+  assert.deepEqual(workspaceEdits([]), { roots: [], issues: {} });
+  assert.deepEqual(workspaceEdits(workspaceRows()), { roots: [], issues: {} });
   assert.ok(
     workspaceEdits([
       { ...row, value: "" },

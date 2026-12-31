@@ -216,7 +216,7 @@ test("EngineStore caches isolate callers, invalidate on writes/rollbacks, expose
   await withTempDir(async (dir) => {
     const store = EngineStore.open(join(dir, "engine.db"));
     try {
-      assert.throws(() => store.createProject({ workspaces: [] }), SchemaValidationError);
+      assert.throws(() => store.createProject({ workspaces: [""] }), SchemaValidationError);
       assert.throws(() => store.createProject({ workspaces: ["  "] }), SchemaValidationError);
       assert.throws(
         () => store.createProject({ workspaces: [dir], env: { "bad-key": "1" } }),

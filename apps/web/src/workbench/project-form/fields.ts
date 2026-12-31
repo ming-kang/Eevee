@@ -15,9 +15,8 @@ export type WorkspaceRow = {
 export type EnvRow = { id: number; name: string; value: string };
 
 export function workspaceRows(roots?: readonly Workspace[]): WorkspaceRow[] {
-  return roots?.length
-    ? roots.map((original, id) => ({ id, original, value: original.path }))
-    : [{ id: 0, value: "" }];
+  if (roots === undefined) return [{ id: 0, value: "" }];
+  return roots.map((original, id) => ({ id, original, value: original.path }));
 }
 
 export function workspaceEdits(rows: readonly WorkspaceRow[], locale: Locale = "zh-CN") {
@@ -45,7 +44,6 @@ export function workspaceEdits(rows: readonly WorkspaceRow[], locale: Locale = "
     );
     seen.add(path);
   }
-  if (!roots.length) issues[rows[0]?.id ?? 0] = required;
   return { roots, issues };
 }
 

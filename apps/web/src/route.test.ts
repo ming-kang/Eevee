@@ -18,6 +18,7 @@ test("hashes preserve work references and arbitrary Unicode and Windows file nam
     { view: "ticket", projectId, ticketId, workerId, tab: "workers", taskId },
     { view: "tasks", projectId, taskId, workerId, ticketId },
     { view: "file", projectId, ws: "ws-13", path: "D:\\工作\\1 #? A+B & C.md", line: "5-12" },
+    { view: "file", projectId, ws: "work", path: "notes/计划.md" },
     {
       view: "history",
       projectId,

@@ -9,6 +9,7 @@ import {
   type EeveeFileRef,
   formatEeveeRef,
   parseEeveeRef,
+  projectFileRoots,
   type Workspace,
   workspaceRoot,
 } from "@eevee/protocol";
@@ -47,7 +48,7 @@ export async function locateToolPath(config: Config, ref: EeveeFileRef, tool: st
       : tool === "write" && workspace
         ? "create"
         : "existing";
-  const location = await locateWorkspacePath(config().workspaces, ref, { intent }).catch(
+  const location = await locateWorkspacePath(projectFileRoots(config()), ref, { intent }).catch(
     (error: unknown) => {
       if (
         tool === "write" &&
@@ -69,13 +70,13 @@ export async function locateToolPath(config: Config, ref: EeveeFileRef, tool: st
 }
 
 function checkBinding(config: Config, { target, binding }: WorkspaceLocation) {
-  if (workspaceRoot(config().workspaces, target.workspace)?.binding !== binding) {
+  if (workspaceRoot(projectFileRoots(config()), target.workspace)?.binding !== binding) {
     throw new Error("Workspace binding changed. Check the project roots and read the file again.");
   }
 }
 
 async function checkWrite(config: Config, location: WorkspaceLocation) {
-  const current = await locateWorkspacePath(config().workspaces, location.target, {
+  const current = await locateWorkspacePath(projectFileRoots(config()), location.target, {
     intent: location.stats ? "existing" : "create",
   });
   checkBinding(config, location);
@@ -111,7 +112,7 @@ function wrapPathTool(tool: ToolRegistration, config: Config) {
       if (!isRecord(args) || typeof args.path !== "string" || !args.path.startsWith("eevee:")) {
         return base.execute(args, api, context);
       }
-      if (tool.name === "ls" && args.path === "eevee:") return roots(config().workspaces);
+      if (tool.name === "ls" && args.path === "eevee:") return roots(projectFileRoots(config()));
       const ref = parseEeveeRef(args.path);
       if (ref?.kind !== "file")
         return toolErrorResult(

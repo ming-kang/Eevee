@@ -1,4 +1,4 @@
-import type { ProjectId } from "@eevee/protocol";
+import { type ProjectId, projectFileRoots } from "@eevee/protocol";
 import {
   Bookmark,
   CircleDashed,
@@ -152,7 +152,7 @@ export function CommandPalette({
       reopenTitle,
       recent,
       files: lookup.files.data,
-      roots: project?.workspaces,
+      roots: project ? projectFileRoots(project) : undefined,
       openFiles,
       found: lookup.tickets.data?.tickets,
       messages: lookup.messages.data?.rows,

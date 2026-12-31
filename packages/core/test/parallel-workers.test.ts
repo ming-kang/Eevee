@@ -31,7 +31,7 @@ async function parallelFixture(t: TestContext, maxActiveWorkers: number, writeFi
   const started: string[] = [];
   const fixture = await openTestProject({
     config: { limits: { maxActiveWorkers } },
-    setup: (dir) => writeFile(join(dir, "note.txt"), "shared\n"),
+    setup: (_, workDir) => writeFile(join(workDir, "note.txt"), "shared\n"),
     responses: fauxResponses(async (ctx) => {
       const last = lastNonSystem(ctx);
       const text = last?.role === "user" ? messageText(last) : "";
@@ -204,7 +204,7 @@ test("an edit leaves active peers alone and a failure stays open without hiding 
   let aAttempts = 0;
   const fixture = await openTestProject({
     config: { limits: { maxActiveWorkers: 2 } },
-    setup: (dir) => writeFile(join(dir, "shared.txt"), "ok\n"),
+    setup: (_, workDir) => writeFile(join(workDir, "shared.txt"), "ok\n"),
     responses: fauxResponses(async (ctx) => {
       const last = lastNonSystem(ctx);
       const text = last ? messageText(last) : "";

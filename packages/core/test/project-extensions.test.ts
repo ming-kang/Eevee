@@ -123,8 +123,8 @@ test("installProjectExtensions installs fit-images last and fits non-nested tool
 test("project tool results write fitted images into transcript and model context", async (t) => {
   const { processor, inputs } = fakeProcessor();
   const f = await openTestProject({
-    setup: async (dir) => {
-      await writeFile(join(dir, "photo.png"), PNG_BYTES);
+    setup: async (_, workDir) => {
+      await writeFile(join(workDir, "photo.png"), PNG_BYTES);
     },
     project: { imageProcessor: processor },
     responses: fauxResponses((ctx) => {

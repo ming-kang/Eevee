@@ -730,7 +730,7 @@ test("HTTP validation, compaction no-op, Worker profiles, requestId dedupe, Mark
       const badSchema = await fetch(`${url}${API_PREFIX}/projects`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ workspaces: [] }),
+        body: JSON.stringify({ workspaces: [null] }),
       });
       assert.equal(badSchema.status, 400);
       await assert.rejects(client.getProject(TEST_PROJECT_ID), apiError(404));

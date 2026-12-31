@@ -1,15 +1,17 @@
 import type { Annotation, ProjectId } from "@eevee/protocol";
+import { projectFileRoots } from "@eevee/protocol";
 import { annotationLink } from "../lib/annotation-route.ts";
 import { useProjects } from "../store/projects-store.ts";
+import { useLabels } from "../surfaces/files/labels.ts";
 
 export function useAnnotationLink(projectId: ProjectId, item?: Annotation) {
   const { projects } = useProjects();
+  const t = useLabels();
   if (!item) return;
-  const roots =
-    item.source?.kind === "file"
-      ? projects.find((project) => project.id === projectId)?.workspaces
-      : undefined;
-  return annotationLink(projectId, item, roots);
+  const project =
+    item.source?.kind === "file" ? projects.find((p) => p.id === projectId) : undefined;
+  const roots = project ? projectFileRoots(project) : undefined;
+  return annotationLink(projectId, item, roots, t.projectFiles);
 }
 
 type Source = NonNullable<ReturnType<typeof annotationLink>>;

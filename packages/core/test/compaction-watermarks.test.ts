@@ -32,7 +32,7 @@ for (const ready of [true, false]) {
     const guidance = `Wait for review. ${"g".repeat(100_000)}`;
     const fixture = await openTestProject({
       faux: fauxProvider({ models: [{ id: "faux-1", contextWindow: 1_000_000 }] }),
-      setup: (dir) => writeFile(join(dir, "sample.txt"), "Result after the cut"),
+      setup: (_, workDir) => writeFile(join(workDir, "sample.txt"), "Result after the cut"),
       responses: fauxResponses(async (input) => {
         const last = lastNonSystem(input);
         if (last && messageText(last).startsWith("<compaction-request>")) {

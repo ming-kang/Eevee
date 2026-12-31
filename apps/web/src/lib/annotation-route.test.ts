@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { ProjectId, TicketId } from "@eevee/protocol";
+import { ProjectId, projectFileRoots, TicketId } from "@eevee/protocol";
 import { annotationLink } from "./annotation-route.ts";
 
 const project = ProjectId.parse("p-43e621adb6");
@@ -25,6 +25,27 @@ test("same relative path and range in two roots have different visible sources",
   assert.equal(b?.route.ws, "ws-b");
   assert.equal(
     annotationLink(project, { source: file }, roots.slice(0, 1))?.label,
+    "doc/note.md:5-8",
+  );
+});
+
+test("project work root file links use the project files label alongside external roots", () => {
+  const all = projectFileRoots({
+    workDir: "/data/work",
+    workspaces: [{ key: "ws-a", path: "C:\\demo\\alpha", binding: 1 }],
+  });
+  const linked = annotationLink(
+    project,
+    { source: { ...file, workspace: "work" } },
+    all,
+    "项目文件",
+  );
+  assert.equal(linked?.label, "项目文件/doc/note.md:5-8");
+  assert.equal(linked?.route.ws, "work");
+  const onlyWork = projectFileRoots({ workDir: "/data/work", workspaces: [] });
+  assert.equal(
+    annotationLink(project, { source: { ...file, workspace: "work" } }, onlyWork, "项目文件")
+      ?.label,
     "doc/note.md:5-8",
   );
 });

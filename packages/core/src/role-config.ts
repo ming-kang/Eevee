@@ -74,7 +74,7 @@ export async function reconcileRoles(
   const model = config.modelSlots?.router;
   const router = roleTools("router", target);
   const settings: RoleAgentOptions = {
-    cwd: config.workspaces[0].path,
+    cwd: config.workDir,
     ...(config.modelSlots !== undefined && {
       model: model ?? null,
       thinkingLevel: model?.thinkingLevel ?? null,
@@ -98,6 +98,7 @@ export async function reconcileRoles(
       const handle = await harness.conversation(id, context);
       if (!handle) throw new ProjectError("internal_error", `Missing active Worker ${id}.`);
       await configureConversation(harness, handle, context, tools, {
+        cwd: config.workDir,
         compaction: roleCompaction("worker", target, worker.model),
       });
     }

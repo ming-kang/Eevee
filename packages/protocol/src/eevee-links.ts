@@ -227,8 +227,15 @@ export function workspaceBaseName(root: string): string {
   return parts.at(-1) ?? trimmed;
 }
 
-export type WorkspaceKey = `ws-${string}`;
-export const WORKSPACE_KEY = /^ws-[0-9a-z]+$/;
+export function projectFileRoots(project: {
+  readonly workDir: string;
+  readonly workspaces: readonly Workspace[];
+}): Workspace[] {
+  return [...project.workspaces, { key: "work", path: project.workDir, binding: 1 }];
+}
+
+export type WorkspaceKey = "work" | `ws-${string}`;
+export const WORKSPACE_KEY = /^(?:work|ws-[0-9a-z]+)$/;
 export const isWorkspaceKey = (value: unknown): value is WorkspaceKey =>
   typeof value === "string" && WORKSPACE_KEY.test(value);
 

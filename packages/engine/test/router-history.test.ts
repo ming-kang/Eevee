@@ -612,7 +612,7 @@ test("file reads leave the index closed, and recall recovers pre-compaction exch
   await withTestEngine(
     async ({ engine, client, dir }) => {
       const {
-        project: { id },
+        project: { id, workDir },
       } = await client.createProject({
         title: "History",
         workspaces: [dir],
@@ -622,7 +622,7 @@ test("file reads leave the index closed, and recall recovers pre-compaction exch
       const project = lease.handle;
       const path = projectPaths(engine.layout, id).routerIndex;
       const request = `Original request. ${"a".repeat(12_400)}\nExact second line.\nEnd of request.`;
-      await writeFile(join(dir, "notes.txt"), "Workspace notes");
+      await writeFile(join(workDir, "notes.txt"), "Workspace notes");
       await talk(project, request);
       await talk(project, "Read notes.txt");
       assert.equal(recalled, "Workspace notes");

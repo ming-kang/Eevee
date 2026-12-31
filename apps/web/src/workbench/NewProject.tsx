@@ -60,7 +60,7 @@ export function NewProject({ close }: { close: () => void }) {
     setError(undefined);
     try {
       const { project } = await client.createProject({
-        title: title.trim() || fallback || undefined,
+        title: title.trim() || undefined,
         workspaces: roots.map((row) => row.path),
         sharedInstructions: instructions || undefined,
         env: Object.keys(envResult.env).length ? envResult.env : undefined,
@@ -114,7 +114,7 @@ export function NewProject({ close }: { close: () => void }) {
               <input
                 className="wb-create-name"
                 name="projectTitle"
-                placeholder={fallback || t.defaultName}
+                placeholder={fallback || t.untitled}
                 value={title}
                 onChange={(event) => setTitle(event.target.value)}
               />

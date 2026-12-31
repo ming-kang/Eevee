@@ -55,8 +55,8 @@ test("Worker report keeps every real edited path independent of the bounded hand
       `src/deeply-nested-module-${String(i).padStart(2, "0")}/another-nested-directory-for-budget/long-file-name-${i}.ts`,
   );
   const fixture = await openTestProject({
-    setup: async (dir) => {
-      await writeFile(join(dir, "existing.txt"), "hello");
+    setup: async (_, workDir) => {
+      await writeFile(join(workDir, "existing.txt"), "hello");
     },
     responses: fauxResponses((ctx) => {
       const last = lastNonSystem(ctx);

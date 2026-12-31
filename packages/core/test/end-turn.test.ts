@@ -127,7 +127,7 @@ test("background completion resumes the quiet Worker and only its answer wakes t
   await waitFor(() => isProjectQuiet(p), "waiting for background work");
   assert.equal((await p.tickets.get(id)).activeTasks, 1);
   assert.equal(routerCalls, 0);
-  await writeFile(join(f.dir, "ready"), "");
+  await writeFile(join(f.workDir, "ready"), "");
   await waitFor(
     async () =>
       (await p.tickets.result(id, workerId)).text === "Checks finished." &&

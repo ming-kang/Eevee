@@ -1,4 +1,7 @@
+import type { WorkspaceKey } from "@eevee/protocol";
+
 export type WorkspaceRoot = { key: string; path: string };
+export const WORK_ROOT_KEY: WorkspaceKey = "work";
 
 export function pathSegments(path: string) {
   return path.split(/[\\/]/).filter(Boolean);
@@ -30,13 +33,18 @@ export function rootPrefix(label?: string) {
   return label ? `${label.replace(/\/$/, "")}/` : "";
 }
 
-export function rootLabels(roots?: readonly WorkspaceRoot[]) {
+export function rootLabels(roots?: readonly WorkspaceRoot[], workLabel = "Project files") {
   const result = new Map<string, string>();
   if (!roots?.length) return result;
-  const tails = shortestUniqueSuffixes(roots.map((root) => suffixTails(pathSegments(root.path))));
-  roots.forEach((root, index) => {
-    const label = tails[index] ?? root.path;
-    result.set(root.key, label);
+  const external = roots.filter((root) => root.key !== WORK_ROOT_KEY);
+  const tails = shortestUniqueSuffixes(
+    external.map((root) => suffixTails(pathSegments(root.path))),
+  );
+  external.forEach((root, index) => {
+    result.set(root.key, tails[index] ?? root.path);
   });
+  for (const root of roots) {
+    if (root.key === WORK_ROOT_KEY) result.set(root.key, workLabel);
+  }
   return result;
 }

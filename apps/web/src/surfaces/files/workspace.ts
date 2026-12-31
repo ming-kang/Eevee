@@ -7,10 +7,12 @@ import type { FileRef } from "./tree-model.ts";
 type WorkspaceState = { git?: WorkspaceGitStatus[]; error?: unknown; pulse: number };
 class WorkspaceChanges extends SharedStore<WorkspaceState> {
   #projectId: ProjectId;
+  #external: boolean;
   #request?: AbortController;
-  constructor(projectId: ProjectId) {
+  constructor(projectId: ProjectId, external: boolean) {
     super({ pulse: 0 });
     this.#projectId = projectId;
+    this.#external = external;
   }
   refresh = () => {
     if (!this.retained) return;
@@ -19,6 +21,10 @@ class WorkspaceChanges extends SharedStore<WorkspaceState> {
   };
   #load() {
     this.#request?.abort();
+    if (!this.#external) {
+      this.patch({ git: [], error: undefined });
+      return;
+    }
     const request = new AbortController();
     this.#request = request;
     client.getProjectGitStatus(this.#projectId, request.signal).then(
@@ -66,11 +72,12 @@ const changes = new StoreCache<WorkspaceChanges>(8);
 export function useWorkspace(projectId: ProjectId, active: boolean) {
   const projects = useProjects();
   const project = projects.projects.find((item) => item.id === projectId);
+  const hasExternal = !!project?.workspaces.length;
   const store = changes.get(
     `${projectId}/${project?.workspaceRevision}`,
-    () => new WorkspaceChanges(projectId),
+    () => new WorkspaceChanges(projectId, hasExternal),
   );
-  const state = useShared(store, active && !!project?.workspaces.length);
+  const state = useShared(store, active && !!project);
   return { project, projects, ...state, refresh: store.refresh };
 }
 

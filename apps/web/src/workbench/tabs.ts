@@ -191,7 +191,8 @@ export function tabLabels(
 export function tabDetail(tab: Tab, t: Labels, roots?: readonly WorkspaceRoot[]): string {
   const { view, path, ws } = tab.route;
   if (view === "file" && path) {
-    const root = ws && roots && roots.length > 1 ? rootLabels(roots).get(ws) : undefined;
+    const root =
+      ws && roots && roots.length > 1 ? rootLabels(roots, t.projectFiles).get(ws) : undefined;
     return root ? `${root} · ${path}` : path;
   }
   return tabTitle(tab, t);

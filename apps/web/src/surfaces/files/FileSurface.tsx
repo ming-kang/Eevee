@@ -1,4 +1,4 @@
-import type { WorkspaceGitStatus, WorkspaceKey } from "@eevee/protocol";
+import { projectFileRoots, type WorkspaceGitStatus, type WorkspaceKey } from "@eevee/protocol";
 import { useEffect, useLayoutEffect, useState } from "react";
 import { client } from "../../lib/client.ts";
 import { useQuery } from "../../lib/use-query.ts";
@@ -33,7 +33,7 @@ export function FileSurface({ active }: SurfaceProps) {
     ) : (
       <Spinner />
     );
-  const binding = workspace.project.workspaces.find((root) => root.key === ws)?.binding;
+  const binding = projectFileRoots(workspace.project).find((root) => root.key === ws)?.binding;
   return (
     <section className="fp-document panel-stack" aria-label={path}>
       <Document

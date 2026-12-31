@@ -21,7 +21,7 @@ export function validRoots(roots: readonly Workspace[], revision: number) {
   for (const { key, path, binding } of roots) {
     paths.add(process.platform === "win32" ? path.toLowerCase() : path);
     keys.add(key);
-    if (binding > revision) return false;
+    if (key === "work" || binding > revision) return false;
   }
   return paths.size === roots.length && keys.size === roots.length;
 }

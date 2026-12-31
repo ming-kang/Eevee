@@ -242,7 +242,7 @@ test("normal close during a foreground command stops it without another model tu
   const a = await startTicket(p, { title: "Foreground", prompt: "Run it." });
   let pid = 0;
   await waitFor(async () => {
-    const text = await readFile(join(f.dir, "pid.txt"), "utf8").catch(() => "");
+    const text = await readFile(join(f.workDir, "pid.txt"), "utf8").catch(() => "");
     if (text.endsWith("\n")) pid = Number(text);
     return pid > 0;
   }, "foreground command running");

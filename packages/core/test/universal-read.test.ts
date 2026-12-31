@@ -134,8 +134,9 @@ test("Router and Workers open the same project references without changing immut
   const index = memoryHistoryIndex();
   const f = await openTestProject({
     config: (dir) => ({ workspaces: roots(dir, join(dir, "second")) }),
-    setup: async (dir) => {
+    setup: async (dir, workDir) => {
       await mkdir(join(dir, "second"));
+      await writeFile(join(workDir, "notes.txt"), "project one\nproject two\nproject three\n");
       await writeFile(join(dir, "notes.txt"), "file one\nfile two\nfile three\n");
       await writeFile(join(dir, "second", "notes.txt"), "second workspace");
       await writeFile(join(dir, "only here.txt"), "one\ntwo\nthree\nfour\n");
@@ -342,8 +343,8 @@ test("Router and Workers open the same project references without changing immut
   assert.doesNotMatch(single?.text ?? "", /file one|file three/);
   assert.match(override?.text ?? "", /file three/);
   assert.doesNotMatch(override?.text ?? "", /file two/);
-  assert.match(plain?.text ?? "", /file one/);
-  assert.doesNotMatch(plain?.text ?? "", /file three/);
+  assert.match(plain?.text ?? "", /project one/);
+  assert.doesNotMatch(plain?.text ?? "", /project three/);
 
   for (const scope of [peerScope, bScope]) assert.deepEqual(await runRead(requests, scope), router);
   const invalid = [

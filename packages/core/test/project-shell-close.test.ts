@@ -52,13 +52,13 @@ test("closing stops admission before a slot is released to an attached Shell", {
   harness.inspect = async (context) => {
     const snapshot = await inspect(context);
     harness.inspect = inspect;
-    await writeFile(join(f.dir, "release"), "");
+    await writeFile(join(f.workDir, "release"), "");
     await p.root.waitForIdle(context);
     return snapshot;
   };
   const reopened = await f.restart();
   await waitFor(() => isProjectQuiet(reopened), "shutdown notice delivered");
-  assert.equal(existsSync(join(f.dir, "unexpected.txt")), false);
+  assert.equal(existsSync(join(f.workDir, "unexpected.txt")), false);
   const tasks = await reopened.backgroundTasks.list({ kind: "router" });
   assert.equal(tasks.length, 1);
   assert.equal(tasks[0]?.cancelReason, "shutdown");
@@ -106,6 +106,6 @@ test("a model finishing after the shutdown scan cannot create another Shell", {
     return snapshot;
   };
   const reopened = await f.restart();
-  assert.equal(existsSync(join(f.dir, "unexpected.txt")), false);
+  assert.equal(existsSync(join(f.workDir, "unexpected.txt")), false);
   assert.deepEqual(await reopened.backgroundTasks.list({ kind: "router" }), []);
 });

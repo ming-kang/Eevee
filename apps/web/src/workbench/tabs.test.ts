@@ -164,6 +164,15 @@ test("duplicate file basenames get shortest clear suffixes and labels never expo
   const root = roots[0];
   assert.ok(root);
   assert.equal(tabDetail(docs, t, [root]), "docs/README.md");
+  const workRoots = [...roots, { key: "work", path: "C:\\data\\work" }];
+  const workDoc = {
+    id: "file:work/README.md",
+    route: { projectId, view: "file" as const, ws: "work" as const, path: "README.md" },
+  };
+  assert.equal(
+    tabDetail(workDoc, { ...t, projectFiles: "项目文件" }, workRoots),
+    "项目文件 · README.md",
+  );
 });
 
 test("same-named roots and deep shared paths disambiguate by shortest unique path suffix without caps", () => {

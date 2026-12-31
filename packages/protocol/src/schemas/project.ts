@@ -43,13 +43,14 @@ export type Workspace = Static<typeof WorkspaceSchema>;
 export const PROJECT_FIELDS = {
   title: str({ minLength: 1 }),
   workspaceRevision: revision,
-  workspaces: arr(WorkspaceSchema, { minItems: 1 }),
+  workspaces: arr(WorkspaceSchema),
   sharedInstructions: opt(str()),
   tools: opt(ToolsSettingsSchema),
 };
 
 const PROJECT_SUMMARY_PROPERTIES = {
   id: ProjectId.schema,
+  workDir: workspacePath,
   ...PROJECT_FIELDS,
   createdAt: num({ minimum: 0 }),
   updatedAt: num({ minimum: 0 }),
@@ -65,7 +66,7 @@ export type ProjectDetail = Static<typeof ProjectDetailSchema>;
 
 export const CreateProjectRequestSchema = obj({
   title: opt(PROJECT_FIELDS.title),
-  workspaces: arr(workspacePath, { minItems: 1 }),
+  workspaces: arr(workspacePath),
   tools: PROJECT_FIELDS.tools,
   sharedInstructions: PROJECT_FIELDS.sharedInstructions,
   env: opt(ProjectEnvSchema),
@@ -89,7 +90,7 @@ export const UpdateProjectRequestSchema = obj({
   workspaces: opt(
     obj({
       revision,
-      roots: arr(obj({ key: opt(WorkspaceKeySchema), path: workspacePath }), { minItems: 1 }),
+      roots: arr(obj({ key: opt(WorkspaceKeySchema), path: workspacePath })),
     }),
   ),
   sharedInstructions: opt(nullable(str())),

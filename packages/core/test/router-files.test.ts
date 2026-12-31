@@ -73,7 +73,7 @@ test("workspace candidates only accept keys and deleted-file checks use paths", 
   t.after(() => fixture.close());
   const workspaces = fixture.config.current().workspaces;
   const [main, docs] = workspaces;
-  assert.ok(docs);
+  assert.ok(main && docs);
   for (const workspace of [docs.path, "docs", "1"]) {
     await assert.rejects(locateWorkspacePath(workspaces, { workspace, path: "paper.md" }), {
       code: "workspace_not_found",
@@ -91,7 +91,7 @@ test("user, Worker, report and Ticket links stay on their source root across rev
   t.after(() => f.close());
   const { project } = f;
   const [main, docs] = f.config.current().workspaces;
-  assert.ok(docs);
+  assert.ok(main && docs);
   const ref = { path: "fig.png" };
   const pinned = { ...ref, workspace: docs.key };
   const link = "[picture](eevee:file/fig.png)";
@@ -146,7 +146,7 @@ test("Ticket briefs, reports, replies and paged reads carry only their own displ
   t.after(() => f.close());
   const { project } = f;
   const [main, docs] = f.config.current().workspaces;
-  assert.ok(docs);
+  assert.ok(main && docs);
   const link = "[figure](eevee:file/fig.png#L2)";
   const canonical = `eevee:file/fig.png?workspace=${docs.key}`;
   const brief: string[] = [];
@@ -228,7 +228,7 @@ test("a queued assignment and follow-up share the dispatch identity instead of a
   t.after(() => f.close());
   const { project, config } = f;
   const [main, docs] = config.current().workspaces;
-  assert.ok(docs);
+  assert.ok(main && docs);
   config.update((current) => ({ ...current, limits: { ...current.limits, maxActiveWorkers: 0 } }));
   await project.configApplied();
   const link = "eevee:file/fig.png";
@@ -287,7 +287,7 @@ test("a queued original binds at submission before a second root gains the same 
   await project.router.send("Hold");
   await busy.promise;
   const [main, docs] = f.config.current().workspaces;
-  assert.ok(docs);
+  assert.ok(main && docs);
   await project.router.send("Prepared", {
     mode: "followUp",
     original: { text: "Inspect eevee:file/fig.png。" },
@@ -311,7 +311,7 @@ test("published links follow a relocated root, not a replacement at the same pat
   const fixture = await setup();
   t.after(() => fixture.close());
   const [main, docs] = fixture.config.current().workspaces;
-  assert.ok(docs);
+  assert.ok(main && docs);
   const { first } = await publish(fixture);
   const ref = { path: "docs/fig.png" };
   const current = () => target(fixture, first.id, ref);
@@ -351,7 +351,7 @@ test("two Worker streams keep separate bindings for the same bare link after int
   t.after(() => f.close());
   const { project } = f;
   const [a, b] = f.config.current().workspaces;
-  assert.ok(b);
+  assert.ok(a && b);
   const start = async () => {
     const { workerId } = await startTicket(project, { title: "Images", prompt: "Stream" });
     const conversationId = workerConversationId(workerId);
@@ -412,7 +412,7 @@ test("a partial restored after shutdown keeps the generating request's workspace
   t.after(() => fixture.close());
   const { project, config } = fixture;
   const [app, docs] = config.current().workspaces;
-  assert.ok(docs);
+  assert.ok(app && docs);
   fixture.faux.setResponses([
     fauxAssistantMessage(
       `![img](eevee:file/pic.png) ![named](eevee:file/docs/pic.png) ready ${"stream ".repeat(4000)}`,
@@ -457,7 +457,7 @@ test("a move during generation resolves prompt names against the snapshot and re
   t.after(() => fixture.close());
   const { project, config, faux } = fixture;
   const [main, docs] = config.current().workspaces;
-  assert.ok(docs);
+  assert.ok(main && docs);
   faux.setResponses([
     async () => {
       const moved = { ...docs, path: join(fixture.dir, "renamed"), binding: 2 };
@@ -482,7 +482,7 @@ test("each Router request binds links to the list in its own prompt, including t
   t.after(() => fixture.close());
   const { project, config, faux } = fixture;
   const [main, docs] = config.current().workspaces;
-  assert.ok(docs);
+  assert.ok(main && docs);
   const text = "![paper](eevee:file/paper.md)";
   config.update((current) => ({ ...current, workspaces: [main] }));
   faux.setResponses([
@@ -518,7 +518,7 @@ test("a link copied while streaming follows the published reply across retries a
   t.after(() => fixture.close());
   const { project, config, faux } = fixture;
   const [main, docs] = config.current().workspaces;
-  assert.ok(docs);
+  assert.ok(main && docs);
   let generation: Extract<LinkOrigin, { attempt: number }> | undefined;
   faux.setResponses([
     () => {
@@ -555,7 +555,7 @@ test("Router links bind at publication, before the first read in a later project
   const fixture = await setup();
   t.after(() => fixture.close());
   const [main, docs] = fixture.config.current().workspaces;
-  assert.ok(docs);
+  assert.ok(main && docs);
   const { first, last } = await publish(fixture);
   fixture.config.update((config) => ({ ...config, workspaces: [docs, main] }));
   await fixture.restart();
@@ -592,7 +592,7 @@ test("Router tool text keeps the named fallback, never a shadow, deleted source 
   const fixture = await setup();
   t.after(() => fixture.close());
   const [main, docs] = fixture.config.current().workspaces;
-  assert.ok(docs);
+  assert.ok(main && docs);
   const { first, last } = await publish(fixture);
   const image = { path: "docs/fig.png" };
   const pinned = { workspace: docs.key, path: "fig.png" };
@@ -625,7 +625,7 @@ test("Unbound entries never re-resolve printed links against the current workspa
   const fixture = await setup();
   t.after(() => fixture.close());
   const [main, docs] = fixture.config.current().workspaces;
-  assert.ok(docs);
+  assert.ok(main && docs);
   const outside = join(fixture.dir, "other/docs");
   await symlink(
     outside,

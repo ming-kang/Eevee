@@ -73,7 +73,9 @@ export function createRouterExtension(
       ...deps,
       role: "router",
       roleSections: [
-        section("references", () => formatRouterReferences(config().workspaces[0].key)),
+        section("references", () =>
+          formatRouterReferences(config().workspaces.at(0)?.key ?? "work"),
+        ),
         section("guides", ({ agent }) => (genui() ? guideIndex(agent.tools) : undefined)),
         section("model-profiles", ({ agent }) =>
           agent.tools.some((tool) => tool.name === "worker")

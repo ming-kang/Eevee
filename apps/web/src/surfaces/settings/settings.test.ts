@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import {
   type ConfigBundle,
+  CreateProjectRequestSchema,
   EngineSettingsPatchSchema,
   type ModelInfo,
   type ProjectDetail,
@@ -33,6 +34,7 @@ const project: ProjectDetail = {
   updatedAt: 1,
   workspaceRevision: 7,
   workspaces: [{ key: "ws-1", path: "/one", binding: 1 }],
+  workDir: "/state/work",
   sharedInstructions: "Shared",
   env: { VERSION: "1" },
 };
@@ -100,6 +102,11 @@ test("workspace moves retain identity; replacements drop it and use the original
   assert.deepEqual(replaced.patch, { workspaces: { revision: 7, roots: [{ path: "/two" }] } });
   assert.ok(validateWithSchema(UpdateProjectRequestSchema, replaced.patch).ok);
   assert.equal(projectConflict(base, moved.patch, { ...project, workspaceRevision: 8 }), true);
+  const cleared = projectChanges(base, { ...base, rows: [] }, "en");
+  assert.equal(cleared.valid, true);
+  assert.deepEqual(cleared.patch, { workspaces: { revision: 7, roots: [] } });
+  assert.ok(validateWithSchema(UpdateProjectRequestSchema, cleared.patch).ok);
+  assert.ok(validateWithSchema(CreateProjectRequestSchema, { workspaces: [] }).ok);
 });
 
 test("unloaded environment cannot be cleared; concurrent changes block only overlapping edits", () => {

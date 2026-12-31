@@ -11,6 +11,7 @@ const project: ProjectDetail = {
   createdAt: 1,
   updatedAt: 1,
   workspaces: [{ key: "ws-1", path: "/start", binding: 1 }],
+  workDir: "/state/work",
   env: { LEVEL: "1" },
 };
 const saved = projectForm(project, "eevee", true);
@@ -38,6 +39,31 @@ test("each basic dialog saves only its field, without invalidating pending works
   assert.deepEqual(env, { env: { LEVEL: "2" } });
   assert.equal(projectConflict(saved, workspaces, updated), false);
   assert.equal(projectConflict(saved, env, updated), false);
+});
+
+test("external workspaces are optional and the final one can be removed without touching project files", () => {
+  const emptyProject = { ...project, workspaces: [] };
+  const emptyBase = projectForm(emptyProject, "eevee", true);
+  assert.deepEqual(emptyBase.rows, []);
+  assert.deepEqual(projectChanges(emptyBase, emptyBase, "en"), {
+    patch: {},
+    removed: [],
+    moved: [],
+    valid: true,
+  });
+  const cleared = projectChanges(saved, { ...saved, rows: [] }, "en");
+  assert.deepEqual(cleared.patch, { workspaces: { revision: 1, roots: [] } });
+  assert.deepEqual(
+    cleared.removed.map((root) => root.key),
+    ["ws-1"],
+  );
+  assert.equal(cleared.moved.length, 0);
+  assert.equal(cleared.valid, true);
+  assert.equal(projectConflict(saved, cleared.patch, emptyProject), false);
+  assert.equal(
+    projectConflict(saved, cleared.patch, { ...emptyProject, workspaceRevision: 2 }),
+    true,
+  );
 });
 
 test("field conflict checks compare the opened snapshot, not other concurrent fields", () => {

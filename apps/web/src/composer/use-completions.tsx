@@ -1,4 +1,4 @@
-import { isClosedTicket, type ProjectId } from "@eevee/protocol";
+import { isClosedTicket, type ProjectId, projectFileRoots } from "@eevee/protocol";
 import { FileText, Hash, Slash } from "lucide-react";
 import {
   type KeyboardEvent,
@@ -70,7 +70,8 @@ export function useCompletions(
   const slash = trigger?.kind === "slash";
   const q = trigger?.query ?? "";
   const { tickets } = useProject(projectId, { active: mention });
-  const roots = useProjects().projects.find((project) => project.id === projectId)?.workspaces;
+  const project = useProjects().projects.find((project) => project.id === projectId);
+  const roots = useMemo(() => (project ? projectFileRoots(project) : undefined), [project]);
   const templates = useQuery(`${projectId}:commands`, slash, (signal) =>
     loadCommands(projectId, signal),
   );

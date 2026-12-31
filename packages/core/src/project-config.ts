@@ -41,7 +41,8 @@ export function resolveProjectLimits(...layers: readonly ProjectLimitsLayer[]): 
 
 export type ProjectConfig = {
   readonly title: string;
-  readonly workspaces: readonly [Workspace, ...Workspace[]];
+  readonly workDir: string;
+  readonly workspaces: readonly Workspace[];
   readonly shellEnvironment?: TasksExtensionOptions["shellEnvironment"];
   readonly sharedInstructions?: string;
   readonly genui?: boolean;

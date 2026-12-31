@@ -21,14 +21,11 @@ function readProjectConfig(
   knobs: EngineKnobs,
   project: ProjectDetail,
 ): ProjectConfig {
-  const [primary, ...rest] = project.workspaces;
-  if (primary === undefined) {
-    throw new Error(`Project ${project.id} has no workspaces`);
-  }
   const { modelSlots, limits, tools, genui } = knobs.current();
   return {
     title: project.title,
-    workspaces: [primary, ...rest],
+    workDir: project.workDir,
+    workspaces: project.workspaces,
     shellEnvironment: () => store.projectEnvironment(project.id),
     sharedInstructions: project.sharedInstructions,
     genui,

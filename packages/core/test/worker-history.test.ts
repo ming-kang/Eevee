@@ -156,8 +156,8 @@ test("self history follows its own conversation across compaction, later runs an
   });
   const f = await openTestProject({
     responses: probe.responses,
-    setup: (dir) =>
-      writeFile(join(dir, "experiment.log"), "original compositionend [1] before repaint"),
+    setup: (_, workDir) =>
+      writeFile(join(workDir, "experiment.log"), "original compositionend [1] before repaint"),
   });
   t.after(() => f.close());
   const { project } = f;
@@ -211,7 +211,7 @@ test("long tool output is read from own history in order without splitting Unico
   );
   const f = await openTestProject({
     responses: probe.responses,
-    setup: (dir) => writeFile(join(dir, "big.log"), log),
+    setup: (_, workDir) => writeFile(join(workDir, "big.log"), log),
   });
   t.after(() => f.close());
   const p = f.project;

@@ -42,8 +42,8 @@ test("a 32K Worker reads four files without summarizing each result, then compac
   let extraContextRequested = false;
   const f = await openTestProject({
     faux: fauxProvider({ models: [{ id: "faux-1", contextWindow: 32_768 }] }),
-    setup: async (dir) => {
-      await Promise.all(paths.map((path) => writeFile(join(dir, path), source)));
+    setup: async (_, workDir) => {
+      await Promise.all(paths.map((path) => writeFile(join(workDir, path), source)));
     },
     responses: fauxResponses((ctx) => {
       const last = lastNonSystem(ctx);
@@ -123,7 +123,12 @@ test("roles share model watermarks, keep different recent history and respect Ha
   const model = { provider: faux.provider.id, modelId: "standard" };
   const target = {
     models,
-    config: { title: "Budget", workspaces: roots("/ws"), limits: resolveProjectLimits() },
+    config: {
+      title: "Budget",
+      workDir: "/work",
+      workspaces: roots("/ws"),
+      limits: resolveProjectLimits(),
+    },
   };
   for (const role of ["router", "worker"] as const) {
     assert.deepEqual(roleCompaction(role, target, model), {

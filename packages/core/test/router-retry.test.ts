@@ -41,14 +41,14 @@ test("a failed retry uses Pi continue and keeps prior messages, tool results, an
     }
   };
   const fixture = await openTestProject({
-    setup: async (dir) => {
-      await writeFile(join(dir, "note.txt"), "initial content");
+    setup: async (_, workDir) => {
+      await writeFile(join(workDir, "note.txt"), "initial content");
     },
     responses: Array.from({ length: 10 }, () => brain),
   });
   t.after(() => fixture.close());
   const { router, root, harness } = fixture.project;
-  const notePath = join(fixture.dir, "note.txt");
+  const notePath = join(fixture.workDir, "note.txt");
 
   await router.send("Update note.txt.");
   await root.waitForIdle(context);
@@ -117,7 +117,7 @@ test("retry after compaction keeps the failed request and its completed write", 
     await root.waitForIdle(context);
   }
   assert.equal((await router.compact()).compacted, true);
-  const notePath = join(fixture.dir, "note.txt");
+  const notePath = join(fixture.workDir, "note.txt");
   await writeFile(notePath, "edited by the user");
 
   await router.retry();
@@ -143,7 +143,7 @@ test("repeated failed retries carry only the last correction, not the superseded
   const retries: string[] = [];
   const correction = "Read only. Do not write.";
   const fixture = await openTestProject({
-    setup: (dir) => writeFile(join(dir, "note.txt"), "original"),
+    setup: (_, workDir) => writeFile(join(workDir, "note.txt"), "original"),
     project: { settings: { compaction: { keepRecentTokens: 1, backgroundTokens: 0 } } },
     responses: [
       async () => {

@@ -1,4 +1,4 @@
-import type { WorkspaceKey } from "@eevee/protocol";
+import { projectFileRoots, type WorkspaceKey } from "@eevee/protocol";
 import {
   Check,
   ChevronDown,
@@ -64,8 +64,8 @@ function ProjectFiles({ route, active }: { route: ProjectRoute; active: boolean 
   const { projectId, ws, path, view } = route;
   const t = useLabels();
   const { project, projects, git, pulse, error, refresh } = useWorkspace(projectId, active);
-  const roots = project?.workspaces;
-  const names = useMemo(() => rootLabels(roots ?? []), [roots]);
+  const roots = useMemo(() => (project ? projectFileRoots(project) : undefined), [project]);
+  const names = useMemo(() => rootLabels(roots ?? [], t.projectFiles), [roots, t.projectFiles]);
   const drafts = useDraftPaths(projectId);
   useEffect(() => {
     const warn = (event: BeforeUnloadEvent) => {
@@ -143,8 +143,9 @@ function ProjectFiles({ route, active }: { route: ProjectRoute; active: boolean 
     !filtered && !changed,
   );
   const index = useMemo(
-    () => buildIndex(roots ?? [], snapshots ?? [], git ?? [], request, browser.pages),
-    [roots, snapshots, git, request, browser.pages],
+    () =>
+      buildIndex(roots ?? [], snapshots ?? [], git ?? [], request, browser.pages, t.projectFiles),
+    [roots, snapshots, git, request, browser.pages, t.projectFiles],
   );
   useEffect(() => {
     if (!snapshots) return;

@@ -265,7 +265,8 @@ test("settings, worker model bindings, project updates, and instructions take ef
       assert.deepEqual(empty.daily, []);
       assert.deepEqual(empty.byRole.router, { totalTokens: 0, cost: 0 });
       await sendAndWait("turn 1");
-      assert.equal((await handle.root.agent(BACKGROUND_CONTEXT)).cwd, ws1);
+      const { workDir } = (await client.getProject(projectId)).project;
+      assert.equal((await handle.root.agent(BACKGROUND_CONTEXT)).cwd, workDir);
       assert.ok(seenPrompts[0]?.includes("Shared directive v1"));
       assert.ok(seenPrompts[0]?.includes("Project: Alpha"));
       assert.ok(seenPrompts[0]?.includes("WS1_ONLY_CONTEXT_MARKER"));
@@ -289,7 +290,7 @@ test("settings, worker model bindings, project updates, and instructions take ef
       });
       assert.equal(updatedProj.project.title, "Beta");
       assert.equal(updatedProj.project.sharedInstructions, "Shared directive v2");
-      assert.equal((await handle.root.agent(BACKGROUND_CONTEXT)).cwd, ws2);
+      assert.equal((await handle.root.agent(BACKGROUND_CONTEXT)).cwd, workDir);
 
       await client.patchSettings({
         backgroundAfterMs: 5,

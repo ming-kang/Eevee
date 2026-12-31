@@ -545,20 +545,24 @@ export function createEngineRoutes(engine: Engine): readonly Route[] {
     }),
     route("GET", "/projects/:projectId/files/raw", async ({ req, res, url, params }) => {
       checkFileSelectors(url.searchParams);
-      const { workspaces } = projects.get(params.projectId);
       const workspace = url.searchParams.get("workspace");
       const relPath = url.searchParams.get("relPath");
       if (url.searchParams.get("revision") === "HEAD")
-        await serveCommittedImage(res, workspaces, workspace, relPath);
+        await serveCommittedImage(
+          res,
+          projects.get(params.projectId).workspaces,
+          workspace,
+          relPath,
+        );
       else
-        await serveWorkspaceFile(res, workspaces, workspace, relPath, {
+        await serveWorkspaceFile(res, projects.fileRoots(params.projectId), workspace, relPath, {
           range: req.headers.range,
           snapshot: req.headers["x-file-snapshot"] === "1",
         });
     }),
     route("PUT", "/projects/:projectId/files/raw", async ({ req, res, url, params }) => {
       checkFileSelectors(url.searchParams);
-      const workspaces = () => projects.get(params.projectId).workspaces;
+      const workspaces = () => projects.fileRoots(params.projectId);
       const body = await readUtf8Body(req, MAX_PREVIEW_BYTES);
       sendJson(
         res,
@@ -574,8 +578,7 @@ export function createEngineRoutes(engine: Engine): readonly Route[] {
     }),
     route("POST", "/projects/:projectId/files/open", async ({ req, res, params }) => {
       const input = await readBody(req, OpenWorkspaceFileRequestSchema, "OpenWorkspaceFileRequest");
-      const { workspaces } = projects.get(params.projectId);
-      await openWorkspacePath(workspaces, input);
+      await openWorkspacePath(projects.fileRoots(params.projectId), input);
       sendJson(res, 200, { ok: true });
     }),
     route(
@@ -583,7 +586,7 @@ export function createEngineRoutes(engine: Engine): readonly Route[] {
       "/projects/:projectId/files/serve/:workspace/*filePath",
       async ({ req, res, params }) => {
         const { projectId, workspace, filePath } = params;
-        const workspaces = projects.get(projectId).workspaces;
+        const workspaces = projects.fileRoots(projectId);
         const capability = workspaceServeCapability(
           projectId,
           requireWorkspace(workspaces, workspace),

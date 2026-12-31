@@ -31,6 +31,7 @@ export type DataDirLayout = {
 
 type ProjectPaths = {
   readonly dir: string;
+  readonly workDir: string;
   readonly sessionDb: string;
   readonly routerIndex: string;
   readonly logsDir: string;
@@ -66,6 +67,7 @@ export function projectPaths(layout: DataDirLayout, projectId: string): ProjectP
   const dir = join(layout.projectsDir, projectId);
   return {
     dir,
+    workDir: join(dir, "work"),
     sessionDb: join(dir, PROJECT_DB_FILE),
     routerIndex: join(dir, INDEX_DB_FILE),
     logsDir: join(dir, "logs"),
@@ -116,6 +118,7 @@ export const OWNER_FILE = ".eevee-project";
 
 const projectFiles = new Set([
   OWNER_FILE,
+  "work",
   ...MANAGED_DIRECTORIES,
   ...[INDEX_DB_FILE, PROJECT_DB_FILE].flatMap((name) => [
     name,
@@ -132,10 +135,11 @@ export function projectContents(dir: string): string[] {
 }
 
 export function createProjectDirectory(layout: DataDirLayout, id: ProjectId): void {
-  const { dir } = projectPaths(layout, id);
+  const { dir, workDir } = projectPaths(layout, id);
   projectDirectoryExists(layout.projectsDir);
   mkdirSync(dir);
   writeFileSync(join(dir, OWNER_FILE), id, { flag: "wx" });
+  mkdirSync(workDir);
 }
 
 export function verifyProjectDirectory(dir: string, id: string): void {
@@ -151,6 +155,8 @@ export function prepareProjectDirectory(layout: DataDirLayout, id: string): Proj
   const paths = projectPaths(layout, id);
   projectDirectoryExists(layout.projectsDir);
   verifyProjectDirectory(paths.dir, id);
+  if (!projectDirectoryExists(paths.workDir))
+    throw new Error(`Missing project work directory: ${paths.workDir}`);
   return paths;
 }
 

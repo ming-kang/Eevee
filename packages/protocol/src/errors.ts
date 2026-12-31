@@ -13,6 +13,7 @@ const API_ERRORS = {
 
   project_not_found: [404],
   project_closed: [503],
+  project_files_present: [409, "path"],
   project_data_unsupported: [422],
   workspace_missing: [422, "path"],
   workspace_not_directory: [422, "path"],

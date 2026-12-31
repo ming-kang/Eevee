@@ -973,7 +973,7 @@ test("WorkspaceFileIndex is scoped per Engine instance and cleared on close", as
 
       const filesA = await engineA.projects.listFiles(projA.id, {});
       assert.equal(filesA.files.length, 1);
-      assert.equal(engineA.workspaceIndex.size, 1);
+      assert.equal(engineA.workspaceIndex.size, 2);
       assert.equal(engineB.workspaceIndex.size, 0);
 
       await engineA.close();
@@ -981,7 +981,7 @@ test("WorkspaceFileIndex is scoped per Engine instance and cleared on close", as
 
       const filesB = await engineB.projects.listFiles(projB.id, {});
       assert.equal(filesB.files.length, 1);
-      assert.equal(engineB.workspaceIndex.size, 1);
+      assert.equal(engineB.workspaceIndex.size, 2);
     } finally {
       await engineA.close();
       await engineB.close();
@@ -1306,7 +1306,7 @@ test("a file's address means the same folder however the workspaces are ordered"
         });
 
       const named = { [key]: "app/note.md", [docsRoot.key]: "docs/note.md" };
-      const rootOf = { [key]: "app", [docsRoot.key]: "docs" };
+      const rootOf = { [key]: "app", [docsRoot.key]: "docs", work: "work" };
       const labels = (found: readonly WorkspaceFile[]) =>
         Object.fromEntries(found.map((file) => [file.workspace, file.label]));
       const rootNames = (found: readonly WorkspaceTreeSnapshot[]) =>
@@ -1384,7 +1384,7 @@ test("file references resolve exactly, never to a similarly named file elsewhere
       );
       assert.deepEqual(
         [output.workspace, output.path, output.label],
-        [project.workspaces[0]?.key, "out/paper.md", "out/paper.md"],
+        [project.workspaces[0]?.key, "out/paper.md", "first/out/paper.md"],
       );
       await assert.rejects(client.resolveProjectFile(project.id, { path: "paper.md" }), missing);
       const { project: replaced } = await client.updateProject(

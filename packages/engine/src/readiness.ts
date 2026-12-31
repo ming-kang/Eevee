@@ -8,6 +8,7 @@ import {
   type AgentRole,
   configuredWorkerProfiles,
   type ModelChoice,
+  projectFileRoots,
   type ReadinessIssue,
   type ReadinessReport,
 } from "@eevee/protocol";
@@ -183,7 +184,7 @@ export async function computeReadinessReport(deps: ReadinessReportDeps): Promise
     return pending;
   };
   for (const project of projects) {
-    for (const { path: dir } of project.workspaces) {
+    for (const { path: dir } of projectFileRoots(project)) {
       checkWorkspaceOnce(dir);
     }
   }
@@ -207,7 +208,7 @@ export async function computeReadinessReport(deps: ReadinessReportDeps): Promise
   }
 
   for (const project of projects) {
-    for (const { path: dir } of project.workspaces) {
+    for (const { path: dir } of projectFileRoots(project)) {
       const issue = await checkWorkspaceOnce(dir);
       if (issue !== undefined) {
         issues.push({

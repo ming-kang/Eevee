@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
+import { join } from "node:path";
 import { test } from "node:test";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import {
@@ -56,8 +56,11 @@ test("project config changes reconfigure the Router and dispatch Workers immedia
   }
 });
 
-test("changing workspaces in project config updates router cwd, rediscovery, and Worker dispatch default cwd", async () => {
-  const fixture = await openTestProject({ prefix: "eevee-core-workspace-first-" });
+test("changing workspaces refreshes instructions without moving the Router or new Workers", async () => {
+  const fixture = await openTestProject({
+    config: { workspaces: [] },
+    setup: (_, workDir) => writeFile(join(workDir, "AGENTS.md"), "project-files-not-instructions"),
+  });
   const dir2 = await mkdtemp(join(tmpdir(), "eevee-core-workspace-"));
   try {
     await writeFile(join(dir2, "AGENTS.md"), "dir2-workspace-instructions-marker");
@@ -85,20 +88,21 @@ test("changing workspaces in project config updates router cwd, rediscovery, and
     fixture.faux.setResponses(fauxResponses(brain));
     await fixture.project.router.send("first-prompt");
     await fixture.project.root.waitForIdle(BACKGROUND_CONTEXT);
-    assert.ok(firstSystem.length > 0);
+    assert.ok(firstSystem.includes("Project files:"));
+    assert.ok(!firstSystem.includes("project-files-not-instructions"));
     assert.equal(firstSystem.includes("dir2-workspace-instructions-marker"), false);
     fixture.config.update((current) => ({
       ...current,
-      workspaces: [{ ...current.workspaces[0], path: dir2, binding: 2 }],
+      workspaces: [{ key: "ws-1", path: dir2, binding: 2 }],
     }));
     await fixture.project.configApplied();
     const agent = await fixture.project.root.agent(BACKGROUND_CONTEXT);
-    assert.equal(agent.cwd, resolve(dir2));
+    assert.equal(agent.cwd, fixture.config.current().workDir);
     await fixture.project.router.send("second-prompt");
     await fixture.project.root.waitForIdle(BACKGROUND_CONTEXT);
     assert.ok(secondSystem.includes("dir2-workspace-instructions-marker"));
     const started = await startTicket(fixture.project, { title: "mover", prompt: "mover-task" });
-    assert.equal(started.worker.cwd, resolve(dir2));
+    assert.equal(started.worker.cwd, fixture.config.current().workDir);
     await waitFor(
       async () =>
         (await workerOf(fixture.project, started.id, started.workerId)).activity === "idle",

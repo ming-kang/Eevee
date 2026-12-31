@@ -83,7 +83,7 @@ export class EngineMcpRuntime {
     const { logsDir } = prepareProjectDirectory(this.#layout, projectId);
     return {
       scope: `project:${projectId}`,
-      cwd: config.workspaces[0].path,
+      cwd: config.workDir,
       env: { ...this.env, ...this.#networkEnvironment(), ...project.env },
       roots: config.workspaces.map(({ path }) => path),
       logPath: join(logsDir, "mcp.log"),

@@ -332,7 +332,10 @@ export function buildCommandResults(
   if (projectId && (query || mode === "quick-open")) {
     const { path, line } = fileLocation(input);
     const fileWords = path.toLowerCase().split(/\s+/);
-    const roots = context.roots && context.roots.length > 1 ? rootLabels(context.roots) : undefined;
+    const roots =
+      context.roots && context.roots.length > 1
+        ? rootLabels(context.roots, t.projectFiles)
+        : undefined;
     const includeFile = (file: FileItem, tab?: ProjectRoute) => {
       const route: ProjectRoute =
         tab && !line ? tab : { view: "file", projectId, ws: file.workspace, path: file.path, line };

@@ -20,7 +20,7 @@ const router = { kind: "router" } as const;
 test("compaction files are scoped to the selected passive or blocking slice", async () => {
   await withTestEngine(
     async ({ client, engine, dir }) => {
-      const { id } = (await client.createProject({ workspaces: [dir] })).project;
+      const { id, workDir } = (await client.createProject({ workspaces: [dir] })).project;
       using lease = await engine.acquireProject(id);
       const { root } = lease.handle;
       async function send(text: string) {
@@ -29,7 +29,7 @@ test("compaction files are scoped to the selected passive or blocking slice", as
       }
       const compact = { keepRecentTokens: 1, backgroundTokens: 0 };
       await root.configure({ compaction: compact }, context);
-      for (const name of ["before", "first", "second"]) await writeFile(join(dir, name), name);
+      for (const name of ["before", "first", "second"]) await writeFile(join(workDir, name), name);
       await send("read before");
       await root.reset("New work", context);
       await root.waitForIdle(context);

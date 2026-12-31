@@ -1,4 +1,4 @@
-import { type TicketId, ticketTitle } from "@eevee/protocol";
+import { projectFileRoots, type TicketId, ticketTitle } from "@eevee/protocol";
 import {
   ChevronDown,
   FileText,
@@ -120,7 +120,8 @@ function OpenTabs({ route, projectTitle }: { route: ProjectRoute; projectTitle: 
   const [widths, setWidths] = useState<ReadonlyMap<string, number>>(() => new Map());
   const history = historyFor(route.projectId);
   const tabs = useSyncExternalStore(history.subscribe, history.snapshot);
-  const roots = useProjects().projects.find((item) => item.id === route.projectId)?.workspaces;
+  const project = useProjects().projects.find((item) => item.id === route.projectId);
+  const roots = project ? projectFileRoots(project) : undefined;
   const current = tabId(route);
   const { visible, overflow } = visibleTabs(tabs, current, available, widths, 36);
   const board = tabs.open[0];

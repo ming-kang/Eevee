@@ -61,6 +61,7 @@ export function annotationLink(
   projectId: ProjectId,
   item: Annotation,
   roots?: readonly WorkspaceRoot[],
+  workLabel?: string,
 ) {
   const route = sourceRoute(projectId, item);
   const { source } = item;
@@ -68,7 +69,7 @@ export function annotationLink(
   if (source.kind === "file") {
     const root =
       roots && (roots.length > 1 || roots[0]?.key !== source.workspace)
-        ? (rootLabels(roots).get(source.workspace) ?? source.workspace)
+        ? (rootLabels(roots, workLabel).get(source.workspace) ?? source.workspace)
         : undefined;
     const prefix = rootPrefix(root);
     const where = route.page ? ` · p.${route.page}` : route.line ? `:${route.line}` : "";

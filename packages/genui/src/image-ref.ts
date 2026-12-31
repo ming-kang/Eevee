@@ -49,7 +49,7 @@ export function imageProblem(source: string): string | undefined {
   if (!IMAGE_NAME.test(parts.at(-1) ?? ""))
     return `must be an image a browser can show: ${IMAGE_TYPES.join(", ")}`;
   if (query === undefined) return undefined;
-  return /^workspace=ws-[0-9a-z]+$/.test(query)
+  return /^workspace=(?:work|ws-[0-9a-z]+)$/.test(query)
     ? undefined
     : "can only be followed by one workspace key, such as ?workspace=ws-b";
 }

@@ -41,6 +41,20 @@ test("Draft identity survives reload and isolates workspace, project, and file",
   loaded.update(doc);
   assert.equal(draftStorage(() => storage).read(doc), undefined);
 });
+test("project work root drafts persist and reject invalid workspace keys on reload", () => {
+  const storage = session();
+  const workDoc = { ...doc, workspace: "work" } as const;
+  const workDraft = { ...draft, workspace: "work" as const, binding: 1 };
+  draftStorage(() => storage).update(workDoc, workDraft);
+  const loaded = draftStorage(() => storage);
+  assert.deepEqual(loaded.read(workDoc), workDraft);
+  assert.deepEqual(loaded.list(doc.projectId), [workDraft]);
+  const key = storage.key(0);
+  assert.ok(key);
+  storage.setItem(key, JSON.stringify({ ...workDraft, workspace: "work2" }));
+  assert.equal(draftStorage(() => storage).read(workDoc), undefined);
+});
+
 test("Restoration refuses drafts without a valid snapshot digest", () => {
   const storage = session();
   draftStorage(() => storage).update(doc, draft);

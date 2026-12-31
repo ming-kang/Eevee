@@ -1,3 +1,5 @@
+import { isApiError } from "@eevee/protocol/client";
+
 function nonempty(value: unknown) {
   return typeof value === "string" && value.trim() ? value.trim() : undefined;
 }
@@ -15,4 +17,9 @@ export function errorDetail(error: unknown): string {
   if (detail) return detail;
   if ("error" in error && error.error && error.error !== error) return errorDetail(error.error);
   return String(error);
+}
+
+export function projectFilesPresentPath(error: unknown): string | undefined {
+  if (!isApiError(error, "project_files_present")) return;
+  return String(error.error.params.path);
 }

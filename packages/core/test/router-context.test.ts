@@ -140,9 +140,9 @@ test("repeated Router compactions replace the recap without file metadata and le
   let secondResume: string[] = [];
   let injectedResume: string[] = [];
   const fixture = await openTestProject({
-    setup: async (dir) => {
-      await writeFile(join(dir, "first.txt"), "first");
-      await writeFile(join(dir, "second.txt"), "second");
+    setup: async (_, workDir) => {
+      await writeFile(join(workDir, "first.txt"), "first");
+      await writeFile(join(workDir, "second.txt"), "second");
     },
     project: {
       settings: {

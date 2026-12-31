@@ -28,7 +28,7 @@ test("a user can correct an ongoing check, publish a reply link and resume on a 
   const errors: string[] = [];
   let replyLink = "";
   const f = await openTestProject({
-    setup: (dir) => writeFile(join(dir, "paper.md"), "# Paper\n\nFigure 6\n"),
+    setup: (_, workDir) => writeFile(join(workDir, "paper.md"), "# Paper\n\nFigure 6\n"),
     responses: fauxResponses((ctx) => {
       const last = lastNonSystem(ctx);
       const text = last ? messageText(last) : "";

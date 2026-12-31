@@ -23,7 +23,7 @@ import {
   type ToolsSettings,
   type UpdateProjectRequest,
 } from "@eevee/protocol";
-import { catalogExists } from "./data-dir.ts";
+import { catalogExists, type DataDirLayout, dataDirLayout, projectPaths } from "./data-dir.ts";
 import { initialWorkspaces, updateWorkspaces, validRoots } from "./workspace-bindings.ts";
 
 const StoredProjectDocSchema = obj({
@@ -119,10 +119,11 @@ function applyProjectSettings(
   }
 }
 
-function toProjectSummary(entry: CachedProjectEntry): ProjectSummary {
+function toProjectSummary(layout: DataDirLayout, entry: CachedProjectEntry): ProjectSummary {
   const { doc } = entry;
   return {
     id: entry.id,
+    workDir: projectPaths(layout, entry.id).workDir,
     title: doc.title,
     workspaceRevision: doc.workspaceRevision,
     workspaces: doc.workspaces.map((root) => ({ ...root })),
@@ -133,9 +134,9 @@ function toProjectSummary(entry: CachedProjectEntry): ProjectSummary {
   };
 }
 
-function toProjectDetail(entry: CachedProjectEntry): ProjectDetail {
+function toProjectDetail(layout: DataDirLayout, entry: CachedProjectEntry): ProjectDetail {
   return {
-    ...toProjectSummary(entry),
+    ...toProjectSummary(layout, entry),
     ...(entry.doc.env === undefined ? {} : { env: { ...entry.doc.env } }),
   };
 }
@@ -239,6 +240,7 @@ type StoreChange =
 
 export class EngineStore {
   readonly #db: DatabaseSync;
+  readonly #layout: DataDirLayout;
   readonly #stmts = new Map<string, StatementSync>();
   readonly #kvCache = new Map<string, unknown>();
   #projectCache: ReturnType<typeof readProjectIndex> | undefined;
@@ -249,8 +251,9 @@ export class EngineStore {
   #closed = false;
   #transactionDepth = 0;
 
-  private constructor(db: DatabaseSync) {
+  private constructor(db: DatabaseSync, layout: DataDirLayout) {
     this.#db = db;
+    this.#layout = layout;
   }
 
   get revision(): number {
@@ -339,7 +342,7 @@ export class EngineStore {
     if (fresh && dbPath !== ":memory:") mkdirSync(dirname(dbPath), { recursive: true });
     const db = new DatabaseSync(dbPath, { timeout: 5000 });
     try {
-      const store = new EngineStore(db);
+      const store = new EngineStore(db, dataDirLayout(dirname(dbPath)));
       store.#projectCache = index;
       if (fresh) store.transaction(() => initializeSchema(db));
       db.exec(
@@ -411,8 +414,10 @@ export class EngineStore {
 
   createProject(input: CreateProjectRequest): ProjectSummary {
     const roots = initialWorkspaces(input.workspaces);
-    const firstWorkspace = roots.workspaces[0]?.path ?? "";
-    const title = input.title?.trim() || basename(firstWorkspace) || firstWorkspace;
+    const firstWorkspace = roots.workspaces[0]?.path;
+    const title =
+      input.title?.trim() ||
+      (firstWorkspace ? basename(firstWorkspace) || firstWorkspace : "Untitled project");
     const now = Date.now();
     const doc: StoredProjectDoc = {
       title,
@@ -437,7 +442,7 @@ export class EngineStore {
       };
       this.#projectCache?.projects.set(id, entry);
       this.#recordChange({ scope: "project", projectId: id });
-      return toProjectSummary(entry);
+      return toProjectSummary(this.#layout, entry);
     });
   }
 
@@ -484,7 +489,7 @@ export class EngineStore {
   }
 
   listProjects(): ProjectSummary[] {
-    return Array.from(this.#projects.values(), toProjectSummary);
+    return Array.from(this.#projects.values(), (entry) => toProjectSummary(this.#layout, entry));
   }
 
   projectEnvironment(id: ProjectId) {
@@ -495,7 +500,7 @@ export class EngineStore {
 
   getProject(id: ProjectId): ProjectDetail | undefined {
     const entry = this.#projects.get(id);
-    return entry === undefined ? undefined : toProjectDetail(entry);
+    return entry === undefined ? undefined : toProjectDetail(this.#layout, entry);
   }
 
   updateProject(id: ProjectId, patch: UpdateProjectRequest): ProjectDetail | undefined {
@@ -504,7 +509,7 @@ export class EngineStore {
       if (patch.workspaces) updateWorkspaces(doc, patch.workspaces);
       applyProjectSettings(doc, patch);
     });
-    return updated === undefined ? undefined : toProjectDetail(updated);
+    return updated === undefined ? undefined : toProjectDetail(this.#layout, updated);
   }
 
   markProjectDeleting(id: ProjectId): ProjectDeletion | undefined {

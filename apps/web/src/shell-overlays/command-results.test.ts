@@ -284,6 +284,29 @@ test("same-name roots remain distinct before and after file lookup, including re
   }
 });
 
+test("quick open labels files from the project work root with the project files label", () => {
+  const roots = [
+    { key: "ws-east" as const, path: "C:\\east\\repo" },
+    { key: "work" as const, path: "C:\\state\\work" },
+  ];
+  const file = {
+    workspace: "work" as const,
+    path: "notes/plan.md",
+    label: "work/notes/plan.md",
+    name: "plan.md",
+    dir: "notes",
+  };
+  const found = results("plan.md", { mode: "quick-open", roots, files: [file] });
+  const item = found.find(
+    (entry) => entry.operation.kind === "go" && entry.operation.route.view === "file",
+  );
+  assert.equal(item?.detail, "Project files · notes");
+  assert.deepEqual(item?.operation, {
+    kind: "go",
+    route: { projectId, view: "file", ws: "work", path: "notes/plan.md", line: undefined },
+  });
+});
+
 test("shortcuts respect composition, handled keys, editable targets and lower dialogs", () => {
   const key = {
     key: "k",

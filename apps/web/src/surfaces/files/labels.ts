@@ -3,6 +3,7 @@ import { useLocale } from "../../i18n.ts";
 export const labels = {
   "zh-CN": {
     files: "文件",
+    projectFiles: "项目文件",
     all: "全部工作区",
     scope: "切换工作区",
     search: "在工作区中查找文件",
@@ -124,6 +125,7 @@ export const labels = {
   },
   en: {
     files: "Files",
+    projectFiles: "Project files",
     all: "All workspaces",
     scope: "Switch workspace",
     search: "Search workspace files",

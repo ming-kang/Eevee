@@ -77,7 +77,7 @@ test("Router collaboration tools are direct-only; scripts cannot change work, qu
 test("Router Code Mode filters search results by default and retains nested calls in history", async (t) => {
   const f = await openTestProject();
   t.after(() => f.close());
-  await writeFile(join(f.dir, "checks.txt"), "pass: parser\nfail: printer");
+  await writeFile(join(f.workDir, "checks.txt"), "pass: parser\nfail: printer");
   const code = `
     const { paths } = await tools.find({ pattern: "*.txt" });
     const text = await tools.read({ path: paths[0] });

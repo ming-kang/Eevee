@@ -63,6 +63,7 @@ function assertProviderCompatibleTool(tool: ToolRegistration): void {
 test("all built-in Eevee tools expose cross-provider strict-compatible object parameter schemas", async () => {
   const config = (): ProjectConfig => ({
     title: "Schema Check",
+    workDir: "/project/work",
     workspaces: [{ key: "ws-one", path: ".", binding: 1 }],
     limits: DEFAULT_PROJECT_LIMITS,
     modelSlots: {},

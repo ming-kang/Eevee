@@ -97,7 +97,7 @@ test("workspace read, edit and write share the native guard through reorder but 
   const { run, file, dir, config, project } = await setup(t);
   const alias = join(dir, "alias", "note.txt");
   const [first, second] = config.current().workspaces;
-  assert.ok(second);
+  assert.ok(first && second);
   const line = await run("read", { path: `${path}#L2` });
   assert.match(line, /target/);
   assert.doesNotMatch(line, /second/);

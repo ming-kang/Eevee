@@ -1,6 +1,7 @@
 import {
   API_PREFIX,
   MAX_PREVIEW_BYTES,
+  projectFileRoots,
   type WorkspaceFile,
   type WorkspaceGitStatus,
 } from "@eevee/protocol";
@@ -70,9 +71,10 @@ export function FileReader({ id, file, git, pulse, refresh, edit }: Props) {
   const { projectId, workspace, path } = id;
   const { mimeType, size } = file;
   const t = useLabels();
-  const root = useProjects()
-    .projects.find((item) => item.id === projectId)
-    ?.workspaces.find((item) => item.key === workspace);
+  const project = useProjects().projects.find((item) => item.id === projectId);
+  const root = project
+    ? projectFileRoots(project).find((item) => item.key === workspace)
+    : undefined;
   const route = useProjectRoute();
   const changes = useMemo(
     () =>

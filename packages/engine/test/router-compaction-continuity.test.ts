@@ -19,11 +19,11 @@ test("Router keeps a proposal in the handoff and its approval and concurrent rep
   const compactions: string[][] = [];
   await withTestEngine(
     async ({ engine, client, dir }) => {
-      const { id } = (await client.createProject({ workspaces: [dir] })).project;
+      const { id, workDir } = (await client.createProject({ workspaces: [dir] })).project;
       using lease = await engine.acquireProject(id);
       const { root, router } = lease.handle;
       await root.configure({ compaction: { keepRecentTokens: 1, backgroundTokens: 0 } }, context);
-      await writeFile(join(dir, "archive.txt"), "旧问题的答案");
+      await writeFile(join(workDir, "archive.txt"), "旧问题的答案");
       await router.send("查一下旧问题");
       await root.waitForIdle(context);
       await router.send(question);

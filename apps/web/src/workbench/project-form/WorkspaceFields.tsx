@@ -27,7 +27,9 @@ export function WorkspaceFields({
   }
   return (
     <fieldset className="wb-fields" disabled={disabled}>
-      <legend>{pickLabel(locale, "工作区目录", "Workspace directories")}</legend>
+      <legend>
+        {pickLabel(locale, "外部工作区目录（可选）", "External workspace folders (optional)")}
+      </legend>
       {rows.map((row, index) => {
         const { id, value, original } = row;
         const problem = original || value ? issues[id] : undefined;
@@ -79,19 +81,17 @@ export function WorkspaceFields({
                   <ArrowUp size={15} />
                 </IconButton>
               )}
-              {rows.length > 1 && (
-                <IconButton
-                  size="sm"
-                  aria-label={pickLabel(
-                    locale,
-                    `移除目录 ${index + 1}`,
-                    `Remove directory ${index + 1}`,
-                  )}
-                  onClick={() => onChange(rows.filter((item) => item.id !== id))}
-                >
-                  <X size={15} />
-                </IconButton>
-              )}
+              <IconButton
+                size="sm"
+                aria-label={pickLabel(
+                  locale,
+                  `移除目录 ${index + 1}`,
+                  `Remove directory ${index + 1}`,
+                )}
+                onClick={() => onChange(rows.filter((item) => item.id !== id))}
+              >
+                <X size={15} />
+              </IconButton>
             </div>
             {problem && (
               <div className="wb-field-error" id={`${group}-${id}`}>
@@ -139,6 +139,15 @@ export function WorkspaceFields({
           </div>
         );
       })}
+      {!rows.length && (
+        <p className="wb-field-note">
+          {pickLabel(
+            locale,
+            "项目自带文件目录，也可以添加外部目录。",
+            "External folders are optional. The project's own files folder is always available.",
+          )}
+        </p>
+      )}
       <Button
         size="sm"
         onClick={() =>

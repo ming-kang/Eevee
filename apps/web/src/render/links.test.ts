@@ -30,6 +30,11 @@ test("content without an origin cannot query today's workspace table", () => {
     assert.equal(parseMarkdownLink(href, projectId, origin), undefined, href);
   }
   assert.equal(parseMarkdownLink("eevee:file/a?workspace=ws-b", projectId)?.kind, "internal");
+  assert.deepEqual(parseMarkdownLink("eevee:file/notes/a.md?workspace=work", projectId), {
+    kind: "internal",
+    route: { projectId, view: "file", ws: "work", path: "notes/a.md" },
+  });
+  assert.equal(parseMarkdownLink("eevee:file/a?workspace=work2", projectId), undefined);
 });
 
 test("document headings support literal names, mixed-script slugs and repeated headings", () => {

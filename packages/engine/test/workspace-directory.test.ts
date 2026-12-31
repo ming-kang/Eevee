@@ -36,8 +36,12 @@ test("project directory pages are scoped to a skipped branch and never enter fil
       assert.ok(first && second);
       const tree = await client.listProjectFileTree(id);
       assert.deepEqual(
-        tree.workspaces.map((w) => w.hidden),
-        [[branch], [branch]],
+        tree.workspaces.map((w) => [w.workspace, w.hidden]),
+        [
+          [first.key, [branch]],
+          [second.key, [branch]],
+          ["work", []],
+        ],
       );
       const request = directory(first, branch);
       const page = await client.listProjectDirectory(id, request);

@@ -54,8 +54,9 @@ export function buildIndex(
   statuses: readonly WorkspaceGitStatus[],
   reveal?: FileRef & { directory?: boolean },
   pages?: DirectoryPages,
+  workLabel?: string,
 ) {
-  const labels = rootLabels(roots);
+  const labels = rootLabels(roots, workLabel);
   const children = new Map<string, TreeRow[]>();
   const rows = new Map<string, TreeRow>();
   const changes: TreeRow[] = [];
