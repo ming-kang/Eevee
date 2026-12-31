@@ -103,11 +103,10 @@ export async function routerTicketViewInTx(tx: Tx, ticket: StoredTicket): Promis
     { activeTasks: 0, failedTasks: 0 },
   );
   const lines = [
-    `${ticket.id} [${ticketState(ticket)}] ${singleLine(ticketTitle(ticket.content) || "Untitled")}`,
-    `Revision: ${ticket.revision}`,
-    "",
     ticket.content,
     "",
+    `${ticket.id} [${ticketState(ticket)}] ${singleLine(ticketTitle(ticket.content) || "Untitled")}`,
+    `Revision: ${ticket.revision}`,
     `Open Workers: ${open.length} · Running Workers: ${running} · Background tasks: ${totalTaskCounts.activeTasks} running, ${totalTaskCounts.failedTasks} failed`,
   ];
   const shown = states.filter(

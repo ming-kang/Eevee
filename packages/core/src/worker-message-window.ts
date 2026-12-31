@@ -35,7 +35,7 @@ type MessageIndex = {
   pending: Promise<void>;
 };
 
-async function reportBody(tx: Tx, ref: WorkerRef, taskId: TaskId) {
+export async function reportBody(tx: Tx, ref: WorkerRef, taskId: TaskId) {
   const requestId = `eevee.ticket.message:${taskId}`;
   const submission = await tx.submissionByRequest(ROOT_CONVERSATION_ID, requestId);
   if (submission?.type !== "input") return;
@@ -70,7 +70,7 @@ function messageText(entry: EntryRecord) {
     return extractContentText(message.content).trim();
 }
 
-function reportTask(entry: EntryRecord) {
+export function reportTask(entry: EntryRecord) {
   const message = entry.model?.[0];
   if (
     ToolResultEntry.is(entry) &&

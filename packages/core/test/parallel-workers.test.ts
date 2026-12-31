@@ -371,7 +371,7 @@ test("the Router can open a Ticket and start, steer, read and close its Workers 
       if (
         last?.role === "toolResult" &&
         last.toolName === "read" &&
-        text.startsWith(`${ticketId} [`)
+        text.includes(`${ticketId} [`)
       ) {
         listing = text;
         const foundRevision = /Revision: (\d+)/.exec(text)?.[1];

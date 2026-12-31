@@ -820,6 +820,56 @@ function uploadImage(client: TestEngineContext["client"], id: ProjectId) {
   );
 }
 
+test("Worker opens a bound Router image directly and in Code Mode, but not after reset", async () => {
+  let path = "";
+  const results: Message[] = [];
+  await withTestEngine(
+    async ({ client, engine, dir }) => {
+      const {
+        project: { id },
+      } = await client.createProject({ workspaces: [dir] });
+      const image = await uploadImage(client, id);
+      path = `eevee:asset/${image.assetId}`;
+      using lease = await engine.acquireProject(id);
+      await client.sendRouterMessage(id, { attachments: [image] });
+      await lease.handle.root.waitForIdle(BACKGROUND_CONTEXT);
+      await startTicket(engine, id, "Inspect", "Open the original");
+      await waitFor(() => results.length === 2, "Worker image reads");
+      for (const result of results) {
+        assert.ok(result.role === "toolResult");
+        assert.equal(result.isError, false, messageText(result));
+        assert.ok(result.content.some((part) => part.type === "image" && part.data === picture));
+      }
+      await lease.handle.root.reset(undefined, BACKGROUND_CONTEXT);
+      await startTicket(engine, id, "Retry", "Open the original");
+      await waitFor(() => results.length === 3, "Worker read after reset");
+      const stale = results[2];
+      assert.ok(stale?.role === "toolResult" && stale.isError);
+      assert.match(messageText(stale), /Input asset unavailable/);
+    },
+    {
+      responseFactory: (ctx) => {
+        const last = lastMessage(ctx);
+        if (last?.role === "user" && messageText(last).includes("Open the original"))
+          return fauxAssistantMessage([fauxToolCall("read", { path })], { stopReason: "toolUse" });
+        if (last?.role === "toolResult") {
+          results.push(last);
+          if (results.length === 1)
+            return fauxAssistantMessage(
+              [
+                fauxToolCall("codemode", {
+                  code: `image(await tools.read({ path: "${path}" }))`,
+                }),
+              ],
+              { stopReason: "toolUse" },
+            );
+        }
+        return fauxAssistantMessage("Done.");
+      },
+    },
+  );
+});
+
 test("A text-only model receives a file reference, replaying with vision does not submit it twice", async () => {
   const faux = fauxProvider({ models: [{ id: "plain", input: ["text"] }, { id: "vision" }] });
   const plain = { provider: faux.provider.id, modelId: "plain" };

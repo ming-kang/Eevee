@@ -18,20 +18,17 @@ import type {
 } from "@eevee/protocol";
 import type { TicketChange } from "../docs.ts";
 import { guideIndex } from "../guides.ts";
-import type { RouterHistoryAccess } from "../history/records.ts";
 import { routerHistoryTool } from "../history/router.ts";
-import { formatWorkerProfiles, type ProjectConfig } from "../project-config.ts";
+import { formatWorkerProfiles } from "../project-config.ts";
 import { formatRouterReferences, ROUTER_EXTENSION, rolePromptParts } from "../roles.ts";
 import type { RouterTicketCommand } from "../ticket-changes.ts";
 import { createAskUserTool, createWithdrawQuestionTool } from "./ask-user.ts";
 import { endTurnTool } from "./end-turn.ts";
-import type { OpenInputAsset } from "./router-read.ts";
+import type { ReadDeps } from "./router-read.ts";
 import { createRouterTicketTool } from "./router-ticket.ts";
 import { createRouterWorkerTool } from "./router-worker.ts";
 
-export type RouterTicketDeps = {
-  readonly config: () => ProjectConfig;
-  readonly openAsset?: OpenInputAsset | undefined;
+export type RouterTicketDeps = ReadDeps & {
   readonly onRequest?: (workspaces: readonly Workspace[], context: Context) => Promise<void>;
   readonly mutate: (
     command: RouterTicketCommand,
@@ -55,10 +52,9 @@ export type RouterTicketDeps = {
 
 export function createRouterExtension(
   deps: RouterTicketDeps,
-  getIndex?: RouterHistoryAccess,
   extraTasks: NonNullable<Extension["tasks"]> = [],
 ) {
-  const { config } = deps;
+  const { config, getIndex } = deps;
   let promptWorkspaces: readonly Workspace[] = [];
   const genui = () => config().genui !== false;
   return defineExtension<ToolRegistration>({
@@ -81,13 +77,11 @@ export function createRouterExtension(
       ...(getIndex ? [routerHistoryTool(getIndex)] : []),
     ],
     ...rolePromptParts({
-      config,
+      ...deps,
       role: "router",
       onWorkspaces: (workspaces) => {
         promptWorkspaces = workspaces;
       },
-      getIndex,
-      openAsset: deps.openAsset,
       roleSections: [
         section("references", () => formatRouterReferences(config().workspaces.length)),
         section("guides", ({ agent }) => (genui() ? guideIndex(agent.tools) : undefined)),

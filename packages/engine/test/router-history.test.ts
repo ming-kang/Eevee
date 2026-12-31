@@ -271,7 +271,7 @@ test("Router recall and links keep earlier turns through a failed-turn retry and
   });
 });
 
-test("Worker history and file reads cannot access Router history, even with a message link", async () => {
+test("Worker history stays local while read opens an exact Router message", async () => {
   let uri = "";
   let workerTools: string[] = [];
   const results: { failed: boolean; text: string }[] = [];
@@ -308,12 +308,14 @@ test("Worker history and file reads cannot access Router history, even with a me
       assert.ok(workerTools.includes("read") && workerTools.includes("history"));
       assert.deepEqual(
         results.map((result) => result.failed),
-        [false, false, true],
+        [false, false, false],
       );
       assert.match(results[0]?.text ?? "", /No matches/);
       assert.ok(results[1]?.text.includes(uri));
-      for (const result of results) assert.doesNotMatch(result.text, /Router-only text/);
-      assert.equal(existsSync(projectPaths(engine.layout, project.id).routerIndex), false);
+      for (const result of results.slice(0, 2))
+        assert.doesNotMatch(result.text, /Router-only text/);
+      assert.equal(results[2]?.text, "Router-only text");
+      assert.equal(existsSync(projectPaths(engine.layout, project.id).routerIndex), true);
     },
     { responseFactory },
   );

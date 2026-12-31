@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { writeFile } from "node:fs/promises";
+import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { test } from "node:test";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
@@ -10,6 +10,7 @@ import {
 } from "@earendil-works/pi-ai";
 import type { EntryId } from "@earendil-works/pi-durable";
 import type { TicketId, WorkerId } from "@eevee/protocol";
+import { ProjectIndexDoc } from "../src/docs.ts";
 import type { RouterHistoryIndex } from "../src/history/records.ts";
 import { workerConversationId } from "../src/ticket-workers.ts";
 import {
@@ -18,6 +19,8 @@ import {
   lastNonSystem,
   messageText,
   openTestProject,
+  roots,
+  routerCloseWorker,
   routerSendTicket,
   startTicket,
   waitFor,
@@ -68,10 +71,16 @@ test("role tool surface excludes report and Worker ticket tools and prompts excl
   assert.equal(workerTools.includes("report"), false);
 });
 
-test("universal read enforces message, Worker message, Ticket and file permissions with immutable links", async (t) => {
+test("Router and Workers open the same project references without changing immutable links", async (t) => {
   const index = memoryHistoryIndex();
   const f = await openTestProject({
-    setup: async (dir) => writeFile(join(dir, "notes.txt"), "file one\nfile two\nfile three\n"),
+    config: (dir) => ({ workspaces: roots(dir, join(dir, "second")) }),
+    setup: async (dir) => {
+      await mkdir(join(dir, "second"));
+      await writeFile(join(dir, "notes.txt"), "file one\nfile two\nfile three\n");
+      await writeFile(join(dir, "second", "notes.txt"), "second workspace");
+      await writeFile(join(dir, "only here.txt"), "one\ntwo\nthree\nfour\n");
+    },
     project: { openRouterIndex: () => index },
     responses: fauxResponses((ctx) => {
       const last = lastNonSystem(ctx);
@@ -161,7 +170,10 @@ test("universal read enforces message, Worker message, Ticket and file permissio
     });
   };
 
-  await project.router.send("Root message for link test");
+  await project.router.send("Root message for link test", {
+    original: { text: "Original before expansion" },
+    request: { requestId: "root-input", fingerprint: "test" },
+  });
   await project.root.waitForIdle(BACKGROUND_CONTEXT);
   const rootEntry = (
     await project.root.entries({ order: "ascending" }, 200, undefined, BACKGROUND_CONTEXT)
@@ -212,66 +224,186 @@ test("universal read enforces message, Worker message, Ticket and file permissio
   const peerScope = { ticketId: a1.id, workerId: a2 };
   const bScope = { ticketId: b.id, workerId: b.workerId };
 
-  const [routerOld, peerOld, crossOld] = [
-    (await runRead([{ path: firstUri }]))[0],
-    (await runRead([{ path: firstUri }], peerScope))[0],
-    (await runRead([{ path: firstUri }], bScope))[0],
+  const { projectId } = (await project.harness.snapshot(ProjectIndexDoc, BACKGROUND_CONTEXT)) ?? {};
+  assert.ok(projectId);
+  const workerLink = `eevee:${a1.workerId}`;
+  const latestUri = `${workerLink}/m-${m2}`;
+  const rootUri = `eevee:m-${rootEntry.id}`;
+  const inputUri = "eevee:input/root-input";
+  const requests = [
+    { path: firstUri },
+    { path: latestUri },
+    { path: workerLink },
+    { path: workerLink, offset: 1, limit: 2 },
+    { path: rootUri },
+    { path: inputUri },
+    { path: "eevee:guide/genui" },
+    { path: `eevee:${projectId}/${a1.workerId}/m-${m1}` },
+    { path: "eevee:file/only%20here.txt#L2-L3" },
+    { path: "eevee:file/notes.txt?workspace=second" },
+    { path: "eevee:file/notes.txt?workspace=ws-1#L2" },
+    { path: "eevee:file/notes.txt?workspace=0#L2", offset: 3, limit: 1 },
+    { path: "notes.txt", limit: 2 },
   ];
-  assert.equal(routerOld?.error, false);
-  assert.match(routerOld?.text ?? "", /A1 original reply\./);
-  assert.doesNotMatch(routerOld?.text ?? "", /A1 newer reply\./);
-  assert.match(routerOld?.text ?? "", new RegExp(`Worker ${a1.workerId}`));
-  assert.equal(peerOld?.error, true);
-  assert.doesNotMatch(peerOld?.text ?? "", /A1 original reply\./);
-  assert.equal(crossOld?.error, true);
+  const router = await runRead(requests);
+  for (const result of router) assert.equal(result.error, false, result.text);
+  const [
+    old,
+    latest,
+    summary,
+    paged,
+    message,
+    input,
+    guide,
+    scoped,
+    file,
+    second,
+    single,
+    override,
+    plain,
+  ] = router;
+  assert.match(old?.text ?? "", /A1 original reply\./);
+  assert.doesNotMatch(old?.text ?? "", /A1 newer reply\./);
+  assert.deepEqual(scoped, old);
+  assert.match(latest?.text ?? "", /A1 newer reply\./);
+  assert.doesNotMatch(latest?.text ?? "", /A1 original reply\./);
+  assert.ok(summary);
+  assert.ok(summary.text.includes(`Worker ${a1.workerId} [idle]`));
+  assert.ok(summary.text.includes(`Link: ${latestUri}`));
+  assert.match(summary.text, /Latest reply:\nA1 newer reply\./);
+  assert.ok(paged);
+  assert.ok(paged.text.startsWith(`Worker ${a1.workerId} [idle]`));
+  assert.doesNotMatch(paged.text, /Latest reply:\n/);
+  assert.match(message?.text ?? "", /Original before expansion/);
+  assert.match(input?.text ?? "", /Original before expansion/);
+  assert.match(guide?.text ?? "", /genui/i);
+  assert.match(file?.text ?? "", /two\nthree/);
+  assert.doesNotMatch(file?.text ?? "", /one|four/);
+  assert.match(second?.text ?? "", /second workspace/);
+  assert.match(single?.text ?? "", /file two/);
+  assert.doesNotMatch(single?.text ?? "", /file one|file three/);
+  assert.match(override?.text ?? "", /file three/);
+  assert.doesNotMatch(override?.text ?? "", /file two/);
+  assert.match(plain?.text ?? "", /file one/);
+  assert.doesNotMatch(plain?.text ?? "", /file three/);
 
-  const peerWorkerSummary = (await runRead([{ path: `eevee:${a1.workerId}` }], peerScope))[0];
-  assert.equal(peerWorkerSummary?.error, true);
-  assert.doesNotMatch(peerWorkerSummary?.text ?? "", /A1 newer reply\./);
+  for (const scope of [peerScope, bScope]) assert.deepEqual(await runRead(requests, scope), router);
+  const invalid = [
+    `eevee:${a2}/m-${m1}`,
+    `${workerLink}/m-999999`,
+    `eevee:m-${m1}`,
+    "eevee:input/missing",
+    `eevee:p-12345678-1234-4234-8234-123456789abc/${a1.id}`,
+    "eevee:file/notes.txt",
+    "eevee:file/notes.txt?workspace=missing",
+    "eevee:file/only%20here.txt?diff",
+    "eevee:file/only%20here.txt#heading",
+    "eevee:file/../notes.txt",
+  ].map((path) => ({ path }));
+  for (const scope of [undefined, peerScope]) {
+    const results = await runRead(invalid, scope);
+    for (const result of results) assert.equal(result.error, true, result.text);
+    assert.match(results[4]?.text ?? "", /another project/);
+    assert.match(results[5]?.text ?? "", /ambiguous/);
+    assert.match(results[7]?.text ?? "", /diffs/);
+    assert.match(results[8]?.text ?? "", /heading/);
+  }
 
-  const [routerWorker, pagedRouterWorker] = await runRead([
-    { path: `eevee:${a1.workerId}` },
-    { path: `eevee:${a1.workerId}`, offset: 1, limit: 2 },
-  ]);
-  assert.equal(routerWorker?.error, false);
-  assert.match(routerWorker?.text ?? "", new RegExp(`Worker ${a1.workerId} \\[idle\\]`));
-  assert.match(routerWorker?.text ?? "", new RegExp(`Link: eevee:${a1.workerId}/m-${m2}`));
-  assert.match(routerWorker?.text ?? "", /Latest reply:\nA1 newer reply\./);
-  assert.equal(pagedRouterWorker?.error, false);
-  assert.ok(pagedRouterWorker?.text.startsWith(`Worker ${a1.workerId} [idle]`));
-  assert.doesNotMatch(pagedRouterWorker?.text ?? "", /Latest reply:\n/);
+  for (const scope of [undefined, aScope, bScope]) {
+    const path = `eevee:${a1.id}`;
+    const [full, page] = await runRead([{ path }, { path, offset: 3, limit: 2 }], scope);
+    assert.equal(full?.error, false);
+    assert.match(full?.text ?? "", /## Conclusions/);
+    assert.match(full?.text ?? "", /Open Workers: 2/);
+    assert.match(full?.text ?? "", /Background tasks: \d+ running, \d+ failed/);
+    assert.ok(page);
+    assert.ok(page.text.startsWith("line alpha 1\nline alpha 2\n"));
+    assert.doesNotMatch(page.text, /line alpha 3/);
+  }
+  await routerCloseWorker(project, a1.workerId);
+  const [closed, archived] = await runRead([{ path: workerLink }, { path: firstUri }], peerScope);
+  assert.equal(closed?.error, false);
+  assert.match(closed?.text ?? "", /closed/);
+  assert.deepEqual(archived, old);
+  const original = "界".repeat(20_000);
+  await project.router.send("Long original", {
+    original: { text: original },
+    request: { requestId: "long", fingerprint: "long" },
+  });
+  const long = [{ path: "eevee:input/long" }];
+  const [rootLong] = await runRead(long);
+  assert.match(rootLong?.text ?? "", /history read with range=m-/);
+  const [workerLong] = await runRead(long, peerScope);
+  assert.match(workerLong?.text ?? "", /Line too long/);
+  assert.doesNotMatch(workerLong?.text ?? "", /history read/);
+  f.config.update((current) => ({
+    ...current,
+    genui: false,
+    toolPolicy: { router: { history: false } },
+  }));
+  await project.configApplied();
+  const [withoutHistory] = await runRead(long);
+  assert.match(withoutHistory?.text ?? "", /Line too long/);
+  assert.doesNotMatch(withoutHistory?.text ?? "", /history read/);
+  await project.root.reset(undefined, BACKGROUND_CONTEXT);
+  const afterReset = await runRead(
+    [{ path: rootUri }, { path: inputUri }, { path: "eevee:guide/genui" }],
+    peerScope,
+  );
+  for (const result of afterReset) assert.equal(result.error, true, result.text);
+  assert.match(afterReset[2]?.text ?? "", /turned off/);
+});
 
-  const [routerRootMsg, workerRootMsg] = [
-    (await runRead([{ path: `eevee:m-${rootEntry.id}` }]))[0],
-    (await runRead([{ path: `eevee:m-${rootEntry.id}` }], aScope))[0],
-  ];
-  assert.equal(routerRootMsg?.error, false);
-  assert.match(routerRootMsg?.text ?? "", /Root message for link test/);
-  assert.equal(workerRootMsg?.error, true);
-  assert.match(workerRootMsg?.text ?? "", /can only be read by the Router/);
-
-  const ownTicket = (await runRead([{ path: `eevee:${a1.id}` }], aScope))[0];
-  const pagedTicket = (await runRead([{ path: `eevee:${a1.id}`, offset: 3, limit: 2 }], aScope))[0];
-  const routerTicket = (await runRead([{ path: `eevee:${a1.id}` }]))[0];
-  const crossTicket = (await runRead([{ path: `eevee:${a1.id}` }], bScope))[0];
-  assert.equal(ownTicket?.error, false);
-  assert.match(ownTicket?.text ?? "", /## Conclusions/);
-  assert.doesNotMatch(ownTicket?.text ?? "", /Open Workers: \d+/);
-  assert.equal(routerTicket?.error, false);
-  assert.match(routerTicket?.text ?? "", /## Conclusions/);
-  assert.match(routerTicket?.text ?? "", /Open Workers: 2/);
-  assert.match(routerTicket?.text ?? "", /Background tasks: \d+ running, \d+ failed/);
-  assert.match(routerTicket?.text ?? "", new RegExp(`Worker ${a1.workerId} \\[idle\\]`));
-  assert.equal(pagedTicket?.error, false);
-  assert.ok(pagedTicket?.text.startsWith("line alpha 1\nline alpha 2\n"));
-  assert.doesNotMatch(pagedTicket?.text ?? "", /line alpha 3/);
-  assert.equal(crossTicket?.error, true);
-
-  const fileRead = (await runRead([{ path: "notes.txt", limit: 2 }], aScope))[0];
-  assert.equal(fileRead?.error, false);
-  assert.match(fileRead?.text ?? "", /file one/);
-  assert.doesNotMatch(fileRead?.text ?? "", /file three/);
-
-  const crossWorkerSummary = (await runRead([{ path: `eevee:${a1.workerId}` }], bScope))[0];
-  assert.equal(crossWorkerSummary?.error, true);
+test("exact Worker report links open each delivered message instead of its tool receipt or final reply", async (t) => {
+  const first = `First report: ${"original ".repeat(24)}unabridged tail`;
+  const second = "Revised report: checks passed.";
+  const f = await openTestProject({
+    responses: fauxResponses((ctx) => {
+      const last = lastNonSystem(ctx);
+      const text = last ? messageText(last) : "";
+      if (last?.role === "user" && text.endsWith("Send updates"))
+        return reply([call("message_router", { message: first })], { stopReason: "toolUse" });
+      if (
+        last?.role === "toolResult" &&
+        last.toolName === "message_router" &&
+        ctx.messages.filter((m) => m.role === "toolResult" && m.toolName === "message_router")
+          .length === 1
+      )
+        return reply([call("message_router", { message: second })], { stopReason: "toolUse" });
+      if (last?.role === "user" && text.includes("Open report: ")) {
+        const path = text.split("Open report: ").at(-1) ?? "";
+        return reply([call("read", { path })], { stopReason: "toolUse" });
+      }
+      return reply("Final reply.");
+    }),
+  });
+  t.after(() => f.close());
+  const { project } = f;
+  const { id: ticketId, workerId } = await startTicket(project, {
+    title: "Reporter",
+    prompt: "Send updates",
+  });
+  await waitFor(() => isProjectQuiet(project), "reports delivered");
+  const { rows } = await project.agents.messages({ kind: "worker", ticketId, workerId });
+  const reports = rows.filter((row) => row.kind === "report");
+  assert.equal(reports.length, 2);
+  for (const [index, report] of reports.entries()) {
+    const path = `eevee:${workerId}/m-${report.entryId}`;
+    await project.router.send(`Open report: ${path}`);
+    await project.root.waitForIdle(BACKGROUND_CONTEXT);
+    const page = await project.root.entries(
+      { order: "descending" },
+      12,
+      undefined,
+      BACKGROUND_CONTEXT,
+    );
+    const result = page.items
+      .flatMap((entry) => entry.model ?? [])
+      .find((m) => m.role === "toolResult" && m.toolName === "read");
+    assert.ok(result?.role === "toolResult");
+    assert.equal(
+      messageText(result),
+      `Worker ${workerId} · m-${report.entryId}\n\n${index === 0 ? first : second}`,
+    );
+  }
 });

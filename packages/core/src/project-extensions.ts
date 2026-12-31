@@ -96,6 +96,7 @@ export function installProjectExtensions(options: ProjectExtensionsOptions): voi
     options.signal,
     options.onError,
   );
+  const read = { config, getIndex: options.routerHistory, openAsset: options.openAsset };
   const extensions: Extension[] = [
     createBaseExtension({
       ...options.contextDirs,
@@ -125,15 +126,13 @@ export function installProjectExtensions(options: ProjectExtensionsOptions): voi
     }),
     createRouterExtension(
       {
-        config,
+        ...read,
         ...options.work,
-        openAsset: options.openAsset,
         onRequest: options.onRouterRequest,
       },
-      options.routerHistory,
       options.workerCleanupTask ? [options.workerCleanupTask] : [],
     ),
-    createWorkerExtension({ config }),
+    createWorkerExtension(read),
     ...(options.extensions ?? []),
     createFitImagesExtension(processor),
   ];

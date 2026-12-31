@@ -4,14 +4,14 @@ import { WorkerId } from "@eevee/protocol";
 import { ProjectError } from "../errors.ts";
 import { workerHistoryTool } from "../history/worker.ts";
 import { admitNotice, workerReplyNotice } from "../notice.ts";
-import type { ProjectConfig } from "../project-config.ts";
 import { takePeerReplies } from "../reply-batches.ts";
 import { rolePromptParts, WORKER_EXTENSION } from "../roles.ts";
 import { touchWorker, workerInTx } from "../ticket-store.ts";
 import { endTurnTool } from "./end-turn.ts";
+import type { ReadDeps } from "./router-read.ts";
 import { projectToolError, toolErrorResult, toolResult } from "./tool-result.ts";
 
-export function createWorkerExtension(deps: { readonly config: () => ProjectConfig }) {
+export function createWorkerExtension(deps: ReadDeps) {
   const messageRouterTool = defineTool({
     name: "message_router",
     replay: "safe",
@@ -64,6 +64,6 @@ export function createWorkerExtension(deps: { readonly config: () => ProjectConf
   return defineExtension({
     name: WORKER_EXTENSION,
     tools: [workerHistoryTool, messageRouterTool, endTurnTool],
-    ...rolePromptParts({ config: deps.config, role: "worker" }),
+    ...rolePromptParts({ ...deps, role: "worker" }),
   });
 }

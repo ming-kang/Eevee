@@ -248,6 +248,7 @@ test("Ticket read pages exact long lines with charOffset and rejects stale revis
     "# Paged",
     "",
     ...Array.from({ length: 1200 }, (_, i) => `line ${i + 3} ${"body ".repeat(20)}`),
+    "## More details",
     longLine,
     "last line",
   ].join("\n");
@@ -267,6 +268,20 @@ test("Ticket read pages exact long lines with charOffset and rejects stale revis
   assert.match(initial.first, trailer);
   const initialRevision = (await readStoredTicket(project.harness, started.id, BACKGROUND_CONTEXT))
     .revision;
+
+  const brief = formatTicketBrief({ id: started.id, content, revision: initialRevision });
+  const continuation = /read\(\{ path: "([^"]+\?revision=\d+&offset=(\d+))"/.exec(brief);
+  const heading = /L(\d+) ## More details/.exec(brief);
+  assert.ok(continuation?.[1] && heading?.[1]);
+  const [continued, outlined] = await runReads(
+    [
+      { path: continuation[1], limit: 1 },
+      { path: `eevee:${started.id}`, offset: Number(heading[1]), limit: 1 },
+    ],
+    scope,
+  );
+  assert.equal(continued?.first.split("\n")[0], content.split("\n")[Number(continuation[2]) - 1]);
+  assert.equal(outlined?.first.split("\n")[0], "## More details");
 
   const longLineNumber = content.split("\n").indexOf(longLine) + 1;
   let nextPath: string | undefined =
@@ -307,11 +322,11 @@ test("Ticket read pages exact long lines with charOffset and rejects stale revis
     scope,
   );
   assert.equal(fresh?.isError, false);
-  assert.equal(fresh?.first, "last line CHANGED");
+  assert.equal(fresh?.first.replace(trailer, ""), "last line CHANGED");
 
   const [routerView] = await runReads([{ path: `eevee:${started.id}` }]);
   assert.equal(routerView?.isError, false);
-  assert.ok(routerView?.first.includes(`Revision: ${edited.revision}`));
+  assert.ok(routerView?.first.includes(`?revision=${edited.revision}&offset=`));
   assert.ok(routerView?.first.includes("# Paged"));
 
   const currentRevision = (await readStoredTicket(project.harness, started.id, BACKGROUND_CONTEXT))

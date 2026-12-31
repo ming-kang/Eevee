@@ -68,23 +68,21 @@ test("all built-in Eevee tools expose cross-provider strict-compatible object pa
     modelSlots: {},
     skillPolicy: {},
   });
-  const router = createRouterExtension(
-    {
-      config,
-      mutate: async () => {
-        throw new Error("unused");
-      },
-      closeWorker: async () => {
-        throw new Error("unused");
-      },
-      send: async () => {
-        throw new Error("unused");
-      },
-    },
-    () => {
+  const router = createRouterExtension({
+    config,
+    getIndex: () => {
       throw new Error("unused");
     },
-  );
+    mutate: async () => {
+      throw new Error("unused");
+    },
+    closeWorker: async () => {
+      throw new Error("unused");
+    },
+    send: async () => {
+      throw new Error("unused");
+    },
+  });
   const worker = createWorkerExtension({ config });
   const coding = createCodingToolsExtension({ powerShell: true, searchTools: true });
   const tasks = createTasksExtension();
