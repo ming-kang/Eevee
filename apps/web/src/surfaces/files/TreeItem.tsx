@@ -13,12 +13,24 @@ import {
   Hash,
 } from "lucide-react";
 import type { KeyboardEvent } from "react";
+import { fileNameParts } from "../../lib/file-name.ts";
 import { formatHash } from "../../route.ts";
 import { navigate } from "../../router-store.ts";
 import { MenuButton, type MenuItem } from "../../ui/index.ts";
 import { fileActions } from "./file-actions.tsx";
 import { useLabels } from "./labels.ts";
 import { absolutePath, basename, type TreeRow } from "./tree-model.ts";
+
+function NameText({ name }: { name: string }) {
+  const { head, tail } = fileNameParts(name);
+  if (!tail) return <span className="ft-name">{name}</span>;
+  return (
+    <span className="ft-name ft-split">
+      <span className="ft-head">{head}</span>
+      <span className="ft-tail">{tail}</span>
+    </span>
+  );
+}
 
 function FileIcon({ name }: { name: string }) {
   const ext = name.split(".").at(-1)?.toLowerCase() ?? "";
@@ -136,7 +148,7 @@ export function TreeItem({
     style: {
       paddingInlineStart: filtered
         ? 7
-        : `calc(${row.directory ? 4 : 21}px + min(${row.depth} * var(--ft-indent), 34%))`,
+        : `calc(${row.directory ? 4 : 21}px + min(${row.depth} * var(--ft-indent), var(--ft-indent-max, 34%)))`,
     },
     className: "ft-node",
   };
@@ -164,6 +176,12 @@ export function TreeItem({
   }
   const path = row.path ? absolutePath(root.path, row.path) : root.path;
   const title = row.status ? `${path} · ${t.git[row.status]}` : path;
+  const prefix = row.label.slice(0, -row.path.length);
+  const directory = row.path.slice(0, -row.name.length - 1);
+  const location = directory ? `${prefix}${directory}` : prefix.slice(0, -1) || basename(root.path);
+  const accessibleName = [row.name, filtered ? location : "", row.status ? t.git[row.status] : ""]
+    .filter(Boolean)
+    .join(" · ");
   const actions: MenuItem[] = [];
   if (!row.directory && row.status !== "D")
     actions.push({
@@ -207,16 +225,13 @@ export function TreeItem({
         >
           <Chevron size={13} />
           <FolderIcon size={15} />
-          {row.chain ? (
-            <FolderChain name={row.name} />
-          ) : (
-            <span className="ft-name">{row.name}</span>
-          )}
+          {row.chain ? <FolderChain name={row.name} /> : <NameText name={row.name} />}
         </button>
       ) : (
         <a
           {...props}
           title={title}
+          aria-label={accessibleName}
           href={formatHash(fileRoute(projectId, row, changedOnly))}
           aria-current={isCurrent ? "page" : undefined}
           onClick={(event) => {
@@ -234,11 +249,11 @@ export function TreeItem({
         >
           <FileIcon name={row.name} />
           <span className="ft-file">
-            <span className="ft-name">{row.name}</span>
+            <NameText name={row.name} />
             {filtered && <SearchLocation row={row} root={root} />}
           </span>
           {row.status && (
-            <span className="ft-git" data-code={row.status} title={t.git[row.status]}>
+            <span className="ft-git" data-code={row.status} aria-hidden="true">
               {row.status}
             </span>
           )}

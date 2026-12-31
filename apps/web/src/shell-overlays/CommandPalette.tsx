@@ -2,6 +2,7 @@ import type { ProjectId } from "@eevee/protocol";
 import {
   Bookmark,
   CircleDashed,
+  CircleX,
   FileSearch,
   FileText,
   FolderPlus,
@@ -22,14 +23,14 @@ import {
   SquareTerminal,
   Sun,
 } from "lucide-react";
-import { type KeyboardEvent, useId, useLayoutEffect, useRef, useState } from "react";
+import { type KeyboardEvent, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { flushSync } from "react-dom";
 import { runAction } from "../lib/workbench-actions.ts";
 import type { RouteState } from "../route.ts";
 import { getRoute, navigate } from "../router-store.ts";
 import { useProject, useProjects } from "../store/projects-store.ts";
 import { useThemeSettings } from "../store/settings-store.ts";
-import { Button, Dialog, EmptyState, ErrorBanner, Spinner } from "../ui/index.ts";
+import { Button, Dialog, EmptyState, ErrorBanner, IconButton, Spinner } from "../ui/index.ts";
 import { ProjectAvatar } from "../workbench/project-icons.tsx";
 import { recall, remember } from "../workbench/storage.ts";
 import { historyFor } from "../workbench/tabs.ts";
@@ -41,6 +42,8 @@ import {
   selectionIndex,
   ticketQuery,
 } from "./command-results.ts";
+import { FileOptionContent } from "./FileOption.tsx";
+import { createHighlighter, fileAccessibleLabel, fileHighlightWords } from "./file-rows.ts";
 import { labels } from "./labels.ts";
 import { bindings, keyLabel } from "./shortcuts.ts";
 import { useLookup } from "./use-lookup.ts";
@@ -136,6 +139,7 @@ export function CommandPalette({
   const filesOnly = mode === "quick-open";
   const title = filesOnly ? t.quickOpen : t.commands;
   const words = query.trim();
+  const highlight = useMemo(() => createHighlighter(fileHighlightWords(query)), [query]);
   const items = buildCommandResults(
     query,
     {
@@ -212,6 +216,13 @@ export function CommandPalette({
 
   function keyDown(event: KeyboardEvent<HTMLInputElement>) {
     if (
+      event.key === "Escape" &&
+      (composing || event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229)
+    ) {
+      event.preventDefault();
+      return;
+    }
+    if (
       event.defaultPrevented ||
       composing ||
       event.nativeEvent.isComposing ||
@@ -244,7 +255,13 @@ export function CommandPalette({
   return (
     <Dialog open title={title} className="go-palette" onClose={close}>
       <div className="go-search">
-        <Search size={16} aria-hidden="true" />
+        <span className="go-search-lead">
+          {lookup.pending ? (
+            <Spinner size={15} />
+          ) : (
+            <Search size={15} aria-hidden="true" className="go-search-icon" />
+          )}
+        </span>
         <input
           ref={input}
           role="combobox"
@@ -258,7 +275,10 @@ export function CommandPalette({
           placeholder={filesOnly ? t.fileSearch : projectId ? t.search : t.globalSearch}
           value={query}
           onCompositionStart={() => setComposing(true)}
-          onCompositionEnd={() => setComposing(false)}
+          onCompositionEnd={() => {
+            setComposing(false);
+            select(undefined);
+          }}
           onChange={(event) => {
             list.current?.scrollTo(0, 0);
             setQuery(event.currentTarget.value);
@@ -266,45 +286,100 @@ export function CommandPalette({
           }}
           onKeyDown={keyDown}
         />
-        {lookup.pending && <Spinner />}
+        <IconButton
+          size="sm"
+          className="go-clear"
+          aria-label={t.clearSearch}
+          disabled={!query || composing}
+          data-empty={!query || undefined}
+          onMouseDown={(event) => event.preventDefault()}
+          onClick={() => {
+            if (composing) return;
+            list.current?.scrollTo(0, 0);
+            setQuery("");
+            select(undefined);
+            input.current?.focus({ preventScroll: true });
+          }}
+        >
+          <CircleX size={15} aria-hidden="true" />
+        </IconButton>
+        <button
+          type="button"
+          className="ui-button go-close"
+          aria-label={t.close}
+          onMouseDown={(event) => event.preventDefault()}
+          onClick={close}
+        >
+          <span className="go-close-esc" aria-hidden="true">
+            Esc
+          </span>
+          <span className="go-close-cancel" aria-hidden="true">
+            {t.cancel}
+          </span>
+        </button>
       </div>
       <div ref={list} className="go-results">
-        <div id={id} role="listbox" aria-label={title} aria-busy={lookup.pending}>
-          {items.map((item, row) => (
-            <div key={item.id} role="presentation">
-              {!words && item.group && items[row - 1]?.group !== item.group && (
-                <div className="go-group" aria-hidden="true">
-                  {t[item.group]}
-                </div>
-              )}
-              <button
-                type="button"
-                id={`${id}-${row}`}
-                className="go-option"
-                data-file={item.id.startsWith("file:") || undefined}
-                role="option"
-                aria-selected={index === row}
-                tabIndex={-1}
-                title={item.detail ? `${item.label} · ${item.detail}` : item.label}
-                onPointerMove={(event) => {
-                  if (event.pointerType !== "touch") select(item.id);
-                }}
-                onMouseDown={(event) => event.preventDefault()}
-                onClick={() => choose(item)}
-              >
-                <ResultIcon item={item} />
-                <span className="go-label">{item.label}</span>
-                {item.detail && <span className="go-detail">{item.detail}</span>}
-                {item.shortcut && <kbd>{keyLabel(bindings[item.shortcut])}</kbd>}
-              </button>
-            </div>
-          ))}
+        <div
+          id={id}
+          role="listbox"
+          className="go-listbox"
+          aria-label={title}
+          aria-busy={lookup.pending}
+        >
+          {items.map((item, row) => {
+            const file = item.file;
+            const optionLabel = file
+              ? fileAccessibleLabel(file, item.label)
+              : item.detail
+                ? `${item.label} · ${item.detail}`
+                : item.label;
+            return (
+              <div key={item.id} role="presentation" className="go-row">
+                {!words && item.group && items[row - 1]?.group !== item.group && (
+                  <div className="go-group" aria-hidden="true">
+                    {t[item.group]}
+                  </div>
+                )}
+                <button
+                  type="button"
+                  id={`${id}-${row}`}
+                  className={`go-option${file ? " go-file" : ""}`}
+                  data-file={file ? "true" : undefined}
+                  role="option"
+                  aria-selected={index === row}
+                  aria-label={file ? optionLabel : undefined}
+                  tabIndex={-1}
+                  title={optionLabel}
+                  onPointerMove={(event) => {
+                    if (event.pointerType !== "touch" && !composing) select(item.id);
+                  }}
+                  onMouseDown={(event) => event.preventDefault()}
+                  onClick={() => choose(item)}
+                >
+                  <ResultIcon item={item} />
+                  {file ? (
+                    <FileOptionContent file={file} highlight={highlight} />
+                  ) : (
+                    <>
+                      <span className="go-label">{item.label}</span>
+                      {item.detail && <span className="go-detail">{item.detail}</span>}
+                      {item.shortcut && <kbd>{keyLabel(bindings[item.shortcut])}</kbd>}
+                    </>
+                  )}
+                </button>
+              </div>
+            );
+          })}
         </div>
         {!items.length &&
           !composing &&
           !lookup.files.error &&
           !lookup.tickets.error &&
-          !lookup.messages.error && <EmptyState title={lookup.pending ? t.loading : t.noMatches} />}
+          !lookup.messages.error && (
+            <div className="go-status" role="status">
+              <EmptyState title={lookup.pending ? t.loading : t.noMatches} />
+            </div>
+          )}
         {!filesOnly && lookup.messages.error != null && (
           <ErrorBanner
             title={t.messageError}
@@ -342,9 +417,13 @@ export function CommandPalette({
         )}
       </div>
       <div className="go-hints">
-        <span>↑↓ {t.select}</span>
-        <span>↵ {t.open}</span>
-        <span>Esc {t.close}</span>
+        <span className="go-hint-key">↑↓ {t.select}</span>
+        <span className="go-hint-key">↵ {t.open}</span>
+        {filesOnly && !lookup.pending && !composing && items.length > 0 && (
+          <span className="go-count">
+            {t.fileCount(items.length, lookup.files.data?.length === 100)}
+          </span>
+        )}
         {!!words && !filesOnly && projectId && (
           <Button
             size="sm"

@@ -26,10 +26,20 @@ export type Operation =
   | { kind: "preset"; value: ThemePreset }
   | { kind: "language" | "help" };
 
+export type FileResultDetail = {
+  name: string;
+  line?: string;
+  rootLabel?: string;
+  dir: string;
+  segments: string[];
+  keySegments: boolean[];
+};
+
 export type CommandResult = {
   id: string;
   label: string;
   detail?: string;
+  file?: FileResultDetail;
   group?: "recent" | "tickets" | "projects" | "messages";
   aliases?: readonly string[];
   shortcut?: Shortcut;
@@ -133,7 +143,7 @@ function actions(
   const show = (id: string) => searching || recent?.includes(id);
   const list: CommandResult[] = [];
   function add(
-    id: Exclude<keyof Labels, "sections" | "presets" | "general">,
+    id: Exclude<keyof Labels, "sections" | "presets" | "general" | "fileCount">,
     operation: Operation,
     shortcut?: Shortcut,
     detail?: string,
@@ -332,6 +342,14 @@ export function buildCommandResults(
         id: `file:${file.workspace}:${file.path}`,
         label: line ? `${file.name}:${line}` : file.name,
         detail: root ? [root, directory].filter(Boolean).join(" · ") : file.dir,
+        file: {
+          name: file.name,
+          line,
+          rootLabel: roots?.get(file.workspace),
+          dir: directory,
+          segments: directory ? directory.split("/").filter(Boolean) : [],
+          keySegments: [],
+        },
         keywords: file.label,
         operation: { kind: "go", route },
       };
@@ -354,5 +372,15 @@ export function buildCommandResults(
     }
     for (const file of files) includeFile(file);
   }
-  return ranked.sort((a, b) => a.score - b.score).map(({ item }) => item);
+  const sorted = ranked.sort((a, b) => a.score - b.score).map(({ item }) => item);
+  const fileItems = sorted.flatMap((item) => (item.file ? [item.file] : []));
+  for (const file of fileItems) {
+    const peers = fileItems.filter(
+      (other) => other !== file && other.name === file.name && other.dir !== file.dir,
+    );
+    file.keySegments = file.segments.map((segment, index) =>
+      peers.some((peer) => peer.segments[index] !== segment),
+    );
+  }
+  return sorted;
 }
