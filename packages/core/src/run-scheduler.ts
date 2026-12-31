@@ -15,7 +15,6 @@ import { ProjectError } from "./errors.ts";
 import { logOperation } from "./operational-log.ts";
 import { DEFAULT_PROJECT_LIMITS, type ProjectConfig } from "./project-config.ts";
 import { deliverReadyBatch } from "./reply-batches.ts";
-import { PROJECT_BASE } from "./router-files.ts";
 import { DocumentPass, type DurablePassOptions } from "./serial-pass.ts";
 import { workerDirectory } from "./worker-directory.ts";
 import { failWorkerActivation, settleWorker } from "./worker-report.ts";
@@ -60,7 +59,7 @@ export class RunScheduler extends DocumentPass {
   async #prepareDirectory(id: ConversationId) {
     if (!this.#config || id === ROOT_CONVERSATION_ID) return;
     const base = (await this.harness.snapshot(WorkerRunDoc, id, this.context))?.worker?.cwd;
-    if (!base || base === PROJECT_BASE) return;
+    if (!base) return;
     const config = this.#config();
     const check = this.#directories.get(id);
     if (check?.config === config) return check;

@@ -6,6 +6,7 @@ import { type TestContext, test } from "node:test";
 import { BACKGROUND_CONTEXT as ctx } from "@earendil-works/chord/context";
 import {
   fauxToolCall as call,
+  getCurrentSystemPrompt,
   fauxAssistantMessage as reply,
   type TranscriptContext,
 } from "@earendil-works/pi-ai";
@@ -37,7 +38,7 @@ const start = {
 
 async function setup(
   t: TestContext,
-  brain: (input: TranscriptContext) => ReturnType<typeof reply>,
+  brain: (input: TranscriptContext) => ReturnType<typeof reply> | Promise<ReturnType<typeof reply>>,
 ) {
   const f = await openTestProject({
     config: (dir) => ({
@@ -167,6 +168,154 @@ test("removing a queued Worker's root fails that assignment without trying the r
   const notice = (await rootWorkerReplies(f.project)).find((r) => r.workerId === workerId);
   assert.equal(notice?.status, "failed");
   assert.ok(notice?.body.includes(cwd));
+});
+
+test("a queued default assignment cannot recreate or follow a replaced project directory", async (t) => {
+  let calls = 0;
+  let routerPrompt = "";
+  const { f, ticket, activate } = await setup(t, (input) => {
+    if (!isWorkerCall(input)) {
+      routerPrompt = getCurrentSystemPrompt(input.messages);
+      return reply("Noted.");
+    }
+    calls++;
+    if (lastNonSystem(input)?.role === "toolResult") return reply("Done.");
+    return reply([call("write", { path: "result.txt", content: "wrong target" })], {
+      stopReason: "toolUse",
+    });
+  });
+  const { workerId } = await routerSendTicket(
+    f.project,
+    ticket.id,
+    { kind: "start", title: "Default", profile: "Balanced" },
+    "Write.",
+  );
+  const saved = join(f.dir, "saved");
+  await rename(f.workDir, saved);
+  await activate();
+  await waitFor(() => isProjectQuiet(f.project), "missing project directory");
+  assert.equal(calls, 0);
+  assert.equal(
+    (await workerOf(f.project, ticket.id, workerId)).failure?.reason,
+    "working_directory_unavailable",
+  );
+  await assert.rejects(fs.lstat(f.workDir), { code: "ENOENT" });
+  assert.match(routerPrompt, /<cwd>\s*Unavailable/);
+  await symlink(saved, f.workDir, "junction");
+  await routerSendTicket(f.project, ticket.id, { kind: "send", workerId }, "Write again.");
+  await waitFor(() => isProjectQuiet(f.project), "replaced project directory");
+  assert.equal(calls, 0);
+  assert.equal(
+    (await rootWorkerReplies(f.project)).filter(
+      (n) => n.workerId === workerId && n.status === "failed",
+    ).length,
+    2,
+  );
+  await assert.rejects(readFile(join(saved, "result.txt")), { code: "ENOENT" });
+  await assert.rejects(
+    locateWorkspacePath(projectFileRoots(f.config.current()), {
+      workspace: "work",
+      path: "results.csv",
+    }),
+    { code: "workspace_unreadable" },
+  );
+});
+
+test("losing the active directory stops the run before another request and allows an explicit retry", async (t) => {
+  const started = Promise.withResolvers<void>();
+  const release = Promise.withResolvers<void>();
+  let calls = 0;
+  const { f, ticket, activate } = await setup(t, async (input) => {
+    if (!isWorkerCall(input)) return reply("Noted.");
+    calls++;
+    if (calls > 1) return reply("Resumed.");
+    started.resolve();
+    await release.promise;
+    return reply([call("write", { path: "run.txt", content: "result" })], {
+      stopReason: "toolUse",
+    });
+  });
+  const { workerId } = await routerSendTicket(f.project, ticket.id, start, "Write B.");
+  const data = join(f.dir, "B", "data");
+  const saved = join(f.dir, "saved");
+  try {
+    await activate();
+    await started.promise;
+    await rename(data, saved);
+    await symlink(join(f.dir, "A", "data"), data, "junction");
+    await routerSendTicket(f.project, ticket.id, { kind: "send", workerId }, "Check B too.");
+  } finally {
+    release.resolve();
+  }
+  await waitFor(() => isProjectQuiet(f.project), "stop after losing B");
+  assert.equal(calls, 1);
+  const worker = await workerOf(f.project, ticket.id, workerId);
+  assert.equal(worker.reply, undefined);
+  assert.equal(worker.failure?.reason, "working_directory_unavailable");
+  const failures = (await rootWorkerReplies(f.project)).filter((n) => n.workerId === workerId);
+  assert.equal(failures.length, 1);
+  assert.equal(failures[0]?.status, "failed");
+  assert.ok(failures[0]?.body.includes(cwd));
+  await assert.rejects(readFile(join(data, "run.txt")), { code: "ENOENT" });
+  await fs.unlink(data);
+  await rename(saved, data);
+  await routerSendTicket(f.project, ticket.id, { kind: "send", workerId }, "Resume.");
+  await waitFor(() => isProjectQuiet(f.project), "restored B");
+  const retried = await workerOf(f.project, ticket.id, workerId);
+  assert.equal(retried.failure, undefined);
+  assert.equal(retried.reply?.summary, "Resumed.");
+});
+
+test("a running command keeps its directory while the next tool and prompt follow the moved root", async (t) => {
+  const node = JSON.stringify(process.execPath.replaceAll("\\", "/"));
+  const command = `${node} -e 'const fs=require("fs"); fs.writeFileSync("ready","1"); setInterval(()=>{if(fs.existsSync("release")){fs.writeFileSync("finished",fs.readFileSync("results.csv"));process.exit()}},20)'`;
+  let read = "";
+  let prompt = "";
+  const { f, ticket, activate } = await setup(t, (input) => {
+    if (!isWorkerCall(input)) return reply("Noted.");
+    const last = lastNonSystem(input);
+    if (last?.role === "toolResult") {
+      if (last.toolName === "read") {
+        read = messageText(last);
+        prompt = getCurrentSystemPrompt(input.messages);
+        return reply("Read.");
+      }
+      return reply("Running.");
+    }
+    if (last && messageText(last).endsWith("Read again."))
+      return reply([call("read", { path: "results.csv" })], { stopReason: "toolUse" });
+    if (last && messageText(last).endsWith("Run."))
+      return reply([call("bash", { command, async: true })], { stopReason: "toolUse" });
+    return reply("Done.");
+  });
+  const { workerId } = await routerSendTicket(f.project, ticket.id, start, "Run.");
+  await activate();
+  const old = join(f.dir, "B", "data");
+  const moved = join(f.dir, "moved");
+  await waitFor(
+    async () =>
+      (await fs.stat(join(old, "ready")).catch(() => undefined)) !== undefined &&
+      (await isProjectQuiet(f.project)),
+    "background process started",
+  );
+  await mkdir(join(moved, "data"), { recursive: true });
+  await writeFile(join(moved, "data", "results.csv"), "moved mark");
+  f.config.update((c) => ({
+    ...c,
+    workspaces: c.workspaces.map((w) =>
+      w.key === "ws-2" ? { ...w, path: moved, binding: w.binding + 1 } : w,
+    ),
+  }));
+  await f.project.configApplied();
+  await routerSendTicket(f.project, ticket.id, { kind: "send", workerId }, "Read again.");
+  await waitFor(() => isProjectQuiet(f.project), "read after move");
+  assert.match(read, /moved mark/);
+  assert.ok(prompt.includes(join(moved, "data").replaceAll("\\", "/")));
+  await writeFile(join(old, "release"), "1");
+  await waitFor(
+    async () => (await readFile(join(old, "finished"), "utf8").catch(() => undefined)) === "B-mark",
+    "original process finished in original directory",
+  );
 });
 
 test("an unrelated assignment can finish during a slow directory check", async (t) => {

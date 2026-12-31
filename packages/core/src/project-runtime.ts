@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
+import { join } from "node:path";
 import { BACKGROUND_CONTEXT, type Context, withAbortSignal } from "@earendil-works/chord/context";
 import {
   type CommitObservation,
@@ -50,6 +50,7 @@ import {
 import { ProjectStateTracker } from "./project-state.ts";
 import { guardRequestWindow } from "./request-window.ts";
 import { reconcileRoles } from "./role-config.ts";
+import { PROJECT_BASE } from "./router-files.ts";
 import { RunScheduler } from "./run-scheduler.ts";
 import { durablePass, type SerialPass } from "./serial-pass.ts";
 import {
@@ -71,6 +72,7 @@ import { DailyUsageTracker, projectUsage, ticketUsage } from "./usage.ts";
 import { createWorkerCleanupTask, type WorkerCleanupTask } from "./worker-cleanup.ts";
 import { workerDirectory } from "./worker-directory.ts";
 import { WorkerLauncher } from "./worker-launcher.ts";
+import { stopWorkerForDirectory } from "./worker-report.ts";
 
 export class ProjectRuntime {
   readonly projectId: ProjectId;
@@ -491,18 +493,26 @@ export class ProjectRuntime {
   }
 
   async #envForTarget(target: EnvTarget, context: Context): Promise<NodeExecutionEnv> {
-    const worker =
-      target.conversationId === ROOT_CONVERSATION_ID
-        ? undefined
-        : (await target.read.snapshot(WorkerRunDoc, target.conversationId, context))?.worker;
-    const config = this.#config();
-    const cwd = worker
-      ? await workerDirectory(config, worker.cwd)
-      : resolve(config.workDir, target.cwd ?? ".");
-    if (config !== this.#config() && worker)
-      throw new Error(
-        "The project changed while opening the working directory. Retry the operation.",
-      );
+    const { conversationId: id, read } = target;
+    const base =
+      id === ROOT_CONVERSATION_ID
+        ? PROJECT_BASE
+        : (await read.snapshot(WorkerRunDoc, id, context))?.worker?.cwd;
+    if (!base) throw new Error("Missing Worker directory.");
+    let cwd: string;
+    for (;;) {
+      context.abortSignal?.throwIfAborted();
+      const generation = this.#desiredGeneration;
+      try {
+        cwd = await workerDirectory(this.#config(), base);
+        if (generation === this.#desiredGeneration) break;
+      } catch (error) {
+        if (generation !== this.#desiredGeneration) continue;
+        if (id !== ROOT_CONVERSATION_ID && error instanceof ProjectError)
+          await stopWorkerForDirectory(this.#requireHarness(), id, error.message, context);
+        throw error;
+      }
+    }
     let environment = this.#environments.get(cwd);
     if (environment === undefined) {
       environment = createManagedExecutionEnv({ cwd });

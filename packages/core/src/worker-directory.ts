@@ -22,7 +22,6 @@ export function configuredDirectory(config: ProjectConfig, base: string) {
 }
 
 export async function workerDirectory(config: ProjectConfig, base: string) {
-  if (base === PROJECT_BASE) return config.workDir;
   const ref = directoryRef(base);
   if (!ref) throw new ProjectError("invalid_request", `Invalid working directory: ${base}`);
   try {

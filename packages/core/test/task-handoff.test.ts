@@ -2,7 +2,6 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import { fauxToolCall as call, fauxAssistantMessage as reply } from "@earendil-works/pi-ai";
-import { LiveDoc } from "@earendil-works/pi-durable";
 import {
   BACKGROUND_SHELL_TASK_NAME,
   getConversationTask,
@@ -120,23 +119,18 @@ test("attached long command is invisible until handoff then visible with same id
   const convId = workerConversationId(a.workerId);
   const owner = { kind: "worker" as const, ticketId: a.id, workerId: a.workerId };
 
+  let taskId: BackgroundTaskId | undefined;
   await waitFor(async () => {
-    const live = await p.harness.snapshot(LiveDoc, convId, BACKGROUND_CONTEXT);
-    return (
-      live?.run !== undefined &&
-      live.tools?.some((slot) => slot.name === "bash" && slot.status === "running") === true
+    const { tasks } = await p.harness.inspect(BACKGROUND_CONTEXT);
+    const task = tasks.find(
+      ({ record }) =>
+        record.conversationId === convId && record.kind === BACKGROUND_SHELL_TASK_NAME,
     );
-  }, "attached command running inside Worker turn");
-
-  const taskId = await p.harness.commit(async (tx) => {
-    const page = await tx.scanTasks(
-      { conversationId: convId, kind: BACKGROUND_SHELL_TASK_NAME },
-      20,
-    );
-    const task = page.items.find((item) => item.state.status !== "terminal");
-    assert.ok(task);
-    return BackgroundTaskId.from(task.id);
-  }, BACKGROUND_CONTEXT);
+    if (!task) return false;
+    taskId = BackgroundTaskId.from(task.record.id);
+    return true;
+  }, "attached Shell task created inside Worker turn");
+  assert.ok(taskId);
 
   assert.deepEqual(await p.backgroundTasks.list(owner, { status: "active" }), []);
   assert.equal((await p.tickets.get(a.id)).activeTasks, 0);

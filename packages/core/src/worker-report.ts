@@ -19,7 +19,7 @@ import {
   type WorkerReplyNoticeData,
 } from "@eevee/protocol";
 import { runFailureOf } from "./agent-state.ts";
-import { AgentScheduleDoc } from "./docs.ts";
+import { AgentScheduleDoc, WorkerRunDoc } from "./docs.ts";
 import { admitNotice, workerReplyNotice } from "./notice.ts";
 import { logOperation } from "./operational-log.ts";
 import { settleDispatches } from "./reply-batches.ts";
@@ -167,6 +167,24 @@ export async function failWorkerActivation(
   );
 }
 
+export async function stopWorkerForDirectory(
+  harness: Harness,
+  id: ConversationId,
+  detail: string,
+  context: Context,
+) {
+  const taskId = await harness.commit(async (tx) => {
+    const { run } = await tx.doc(LiveDoc, id);
+    if (!run || run.afterRun || run.yield) return;
+    const state = await tx.doc(WorkerRunDoc, id);
+    if (!state.worker || state.worker.closedAt !== undefined) return;
+    state.directoryFailure = { taskId: run.taskId, detail };
+    return run.taskId;
+  }, context);
+  // Pi continues generation after an env error unless the invocation itself is cancelled.
+  if (taskId !== undefined) await harness.abortTask(taskId, context);
+}
+
 export async function settleWorker(
   harness: Harness,
   storage: Storage,
@@ -202,7 +220,13 @@ export async function settleWorker(
     const current = await tx.doc(LiveDoc, id);
     if (current.run) return;
     delete schedule.deliveryFrom[id];
-    const runFailure = runFailureOf(current);
+    const state = await tx.doc(WorkerRunDoc, id);
+    const lost = state.directoryFailure;
+    delete state.directoryFailure;
+    const runFailure =
+      lost && current.runFailure?.reason === "aborted" && current.runFailure.taskId === lost.taskId
+        ? { ...lost, reason: "working_directory_unavailable" }
+        : runFailureOf(current);
     if (!runFailure) {
       await settleDispatches(tx, WorkerId.from(id));
       return;

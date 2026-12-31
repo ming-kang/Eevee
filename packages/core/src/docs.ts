@@ -205,6 +205,7 @@ export type WorkerRunState = {
   ticketId?: TicketId;
   worker?: StoredWorker;
   assignmentEntryId?: EntryId;
+  directoryFailure?: { taskId: TaskId; detail: string };
   stopping?: true;
 };
 

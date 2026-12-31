@@ -221,7 +221,7 @@ export function promptInput(
       sections: [],
       cwd,
     },
-    env: undefined,
+    env: cwd === undefined ? undefined : { cwd },
     shown: {},
     read: {},
   } as never;

@@ -135,6 +135,17 @@ export async function locateWorkspacePath(
         ? `Unknown workspace: ${workspace}. Check the project roots.`
         : "Specify a project root.",
     );
+  if (root.key === "work") {
+    const stats = await lstat(root.path).catch(() => unreadable(root.path));
+    if (!stats.isDirectory()) unreadable(root.path);
+    if (!path && options.intent !== "create")
+      return {
+        target: { workspace: root.key, path },
+        binding: root.binding,
+        nativePath: root.path,
+        stats,
+      };
+  }
   const intent = !path ? "directory" : options.isDeleted ? "git" : options.intent;
   const result = await resolveWorkspaceMember(root.path, path, intent);
   if (

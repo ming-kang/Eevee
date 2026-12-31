@@ -150,7 +150,11 @@ export function createBaseExtension(options: BaseExtensionOptions = {}) {
           ? undefined
           : `You are powered by ${escapeXml(model.modelId)} (provider: ${escapeXml(model.provider)}).`,
       ),
-      section("cwd", async (input) => (input.env?.cwd ?? input.agent.cwd)?.replace(/\\/g, "/")),
+      section(
+        "cwd",
+        ({ env }) =>
+          env?.cwd?.replace(/\\/g, "/") ?? "Unavailable. No local execution environment.",
+      ),
       section("agent-context", async (input) => {
         const discovery = await discoverOnce(input);
         return renderContextFiles(discovery.contextFiles);

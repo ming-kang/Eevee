@@ -18,6 +18,7 @@ import { workerConversationId } from "../src/ticket-workers.ts";
 import { toTicket } from "../src/views.ts";
 import {
   fauxResponses,
+  isProjectQuiet,
   openTestProject,
   routerCreateTicket,
   routerEditTicket,
@@ -89,6 +90,7 @@ test("a real Worker reply updates only its own summary row and reads no storage 
     const row = (await p.snapshot()).tickets.find((item) => item.id === first.id);
     return row?.lastWorker?.text?.includes("Conclusion") === true;
   }, "initial worker reply on board");
+  await waitFor(() => isProjectQuiet(p), "initial reply delivered to the Router");
 
   const { projectId } = await p.snapshot();
   const tracker = await ProjectStateTracker.open(p.harness, projectId);

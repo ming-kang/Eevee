@@ -279,6 +279,45 @@ test("startup recovers a queued Worker after an abrupt process exit", async () =
   });
 });
 
+test("an interrupted Worker with a lost directory fails without retrying the provider", async () => {
+  await withTempDir(async (dir) => {
+    const home = join(dir, "home");
+    const root = join(dir, "root");
+    await mkdir(join(root, "data"), { recursive: true });
+    const helpers = new URL("./helpers.ts", import.meta.url);
+    interruptEngine(
+      home,
+      `
+      import { createRouterWork, startTestEngine } from ${JSON.stringify(helpers.href)};
+      const { engine } = await startTestEngine({
+        dir: process.env.EEVEE_HOME, dataDir: process.env.EEVEE_HOME, userHomeDir: null,
+        responseFactory: () => process.exit(42),
+      });
+      const { id } = await engine.projects.create({ title: "Interrupted",workspaces: [${JSON.stringify(root)}] });
+      using work = await createRouterWork(engine, id);
+      const ticket=await work.create({content: "# Read data"});
+      await work.send(ticket.id,{kind:"start",title:"Read",profile:"Balanced",cwd:"eevee:ws-1/data/"},"read the missing directory");
+      await new Promise(()=>{});
+    `,
+    );
+    await rm(join(root, "data"), { recursive: true });
+    const recovered = await startHomeEngine(home);
+    try {
+      await recovered.foreground.recovery;
+      const project = recovered.engine.projects.list().projects[0];
+      assert.ok(project);
+      await waitFor(() => recovered.prompts.length > 0, "directory failure notice");
+      assert.equal(
+        recovered.prompts.some((text) => text.endsWith("read the missing directory")),
+        false,
+      );
+      assert.match(recovered.prompts[0] ?? "", /working_directory_unavailable.*eevee:ws-1\/data\//);
+    } finally {
+      await recovered.foreground.close();
+    }
+  });
+});
+
 test("startup leaves projects with Tickets and idle open Workers closed until demand", async () => {
   await withTempDir(async (dir) => {
     const home = join(dir, "home");

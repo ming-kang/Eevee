@@ -86,6 +86,7 @@ async function failWorkerWithRetainedM2(t: TestContext) {
   }, "Worker failed and failure was delivered");
   await p.settled();
   await p.root.waitForIdle(CTX);
+  await p.settled();
   await p.configApplied();
   return { f, p, ticketId: ticket.id, workerId, convId, workerRequests };
 }
