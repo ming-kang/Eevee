@@ -16,7 +16,6 @@ import {
   type TicketRecord,
   WorkerRunDoc,
 } from "./docs.ts";
-import { dispatchHints, sourceHints } from "./router-files.ts";
 import { formatTicketBriefText } from "./ticket-brief.ts";
 import { touchWorker, workerInTx } from "./ticket-store.ts";
 
@@ -47,22 +46,16 @@ export function steerInputDraft(
   };
 }
 
-async function inputParts(
-  tx: Tx,
+function inputParts(
   input: AgentInput,
   ticket?: Pick<TicketRecord, "id" | "content" | "revision">,
-): Promise<{ content: string; entry: InputEntry }> {
+): { content: string; entry: InputEntry } {
   if (input.kind === "task") return { content: input.content, entry: input.entry };
   const data: RouterMessageData = { text: input.content };
-  let text = input.content + (await dispatchHints(tx, input.requestId, input.content));
+  let text = input.content;
   if (input.kind === "assignment" && ticket) {
     const brief = formatTicketBrief(ticket);
-    const hints = await sourceHints(
-      tx,
-      { ticketId: ticket.id, revision: ticket.revision },
-      brief.slice(brief.indexOf("\n") + 1),
-    );
-    text = `${brief}${hints}\n\n[Assignment]\n${text}`;
+    text = `${brief}\n\n[Assignment]\n${text}`;
     data.assignment = { ticketId: ticket.id, title: ticketBriefTitle(ticket) };
   }
   return {
@@ -71,12 +64,11 @@ async function inputParts(
   };
 }
 
-async function inputDraft(
-  tx: Tx,
+function inputDraft(
   input: AgentInput,
   ticket?: Pick<TicketRecord, "id" | "content" | "revision">,
-): Promise<InputSubmissionDraft> {
-  const { content, entry } = await inputParts(tx, input, ticket);
+): InputSubmissionDraft {
+  const { content, entry } = inputParts(input, ticket);
   return steerInputDraft(content, entry, input.requestId);
 }
 
@@ -85,7 +77,7 @@ async function writeInput(
   input: AgentInput,
   ticket?: Pick<TicketRecord, "id" | "content" | "revision">,
 ): Promise<void> {
-  const { content, entry } = await inputParts(tx, input, ticket);
+  const { content, entry } = inputParts(input, ticket);
   const appended = await tx.appendEntry(input.conversationId, {
     ...entry,
     model: [{ role: "user", content, timestamp: Date.now() }],
@@ -126,7 +118,7 @@ export async function submitInput(
     const { running, failure } = agentRunFactsOf(await tx.doc(LiveDoc, id));
     if (input.kind === "task" && failure) return writeInput(tx, input);
     if (router || running) {
-      await conversation.admit(tx, await inputDraft(tx, input, owner?.ticket));
+      await conversation.admit(tx, inputDraft(input, owner?.ticket));
       return;
     }
   }
@@ -155,7 +147,7 @@ export async function activateInput(
 
   const { running, failure } = agentRunFactsOf(await tx.doc(LiveDoc, id));
   if (running) {
-    await conversation.admit(tx, await inputDraft(tx, head, owner?.ticket));
+    await conversation.admit(tx, inputDraft(head, owner?.ticket));
     schedule.items.splice(
       schedule.items.findIndex((item) => item.conversationId === id),
       1,
@@ -170,7 +162,7 @@ export async function activateInput(
   }
   if (!router && !available) return false;
 
-  await conversation.admit(tx, await inputDraft(tx, head, owner?.ticket));
+  await conversation.admit(tx, inputDraft(head, owner?.ticket));
   const first = (await tx.doc(LiveDoc, id)).run?.first;
   if (first === undefined) throw new Error(`Conversation ${id} did not start a run`);
   // One native input starts and settles the run. Companions get recording receipts, not answers.

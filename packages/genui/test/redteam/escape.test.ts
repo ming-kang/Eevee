@@ -351,16 +351,32 @@ describe("output tree", () => {
       ]) {
         const { tree, messages } = open1(href);
         assert.equal((tree.children[0] as Node).tag, "#failed", href);
-        assert.match(messages.join(), /must be an http\(s\) URL or an eevee: link/, href);
+        assert.match(
+          messages.join(),
+          /must be an http\(s\) URL or an eevee: link/,
+          href.slice(0, 40),
+        );
       }
       for (const href of [
         "https://example.com/a?b=c#d",
         "http://localhost:3000",
         "eevee:t-1",
-        "eevee:w-42/report",
-        "eevee:file/src/a.ts",
+        "eevee:w-42/m-2",
+        "eevee:a-7",
+        "eevee:work/src/a.ts",
+        "eevee:ws-2/src/a.ts#L2-L4",
+        "eevee:p-7k3m9x2d6r/ws-2/src/a.ts?diff",
       ]) {
         assert.equal(find(open1(href).tree, tag).props.href, href);
+      }
+      for (const href of [
+        "eevee:file/src/a.ts",
+        "eevee:work/src/a.ts?workspace=ws-2",
+        "eevee:ws-0/src/a.ts",
+      ]) {
+        const { tree, messages } = open1(href);
+        assert.equal((tree.children[0] as Node).tag, "#failed", href);
+        assert.ok(messages.length > 0, href);
       }
     }
   });

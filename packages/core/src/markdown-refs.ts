@@ -1,6 +1,5 @@
-import { blockImages, fileLinks, replyFences } from "@eevee/genui";
 import {
-  bareWorkspaceLink,
+  bareEeveeLink,
   type EeveeRef,
   isProjectImage,
   parseEeveeRef,
@@ -12,10 +11,10 @@ import { Marked, type Token, type TokenizerExtension } from "marked";
 const fileMention: TokenizerExtension = {
   name: "workspaceLink",
   level: "inline",
-  start: (source) => source.indexOf("eevee:file/"),
+  start: (source) => source.indexOf("eevee:"),
   tokenizer(source) {
     if (this.lexer.state.inLink || this.lexer.state.inRawBlock) return;
-    const raw = bareWorkspaceLink(source);
+    const raw = bareEeveeLink(source);
     if (raw) return { type: "link", raw, text: raw, href: raw, tokens: [] };
   },
 };
@@ -43,19 +42,6 @@ const userMarkdown = new Marked({
   ],
 });
 
-/** Files named by literal links in a reply's `genui` blocks. */
-export const extractBlockFileRefs = (source: string): EeveeRef[] =>
-  replyFences(source).flatMap(({ code }) =>
-    fileLinks(code).flatMap((href) => parseEeveeRef(href) ?? []),
-  );
-
-/** Images a reply shows or may come to show, even when it was stopped. */
-export function extractImageRefs(source: string): EeveeRef[] {
-  const links = replyFences(source).flatMap(blockImages);
-  for (const image of markdownImages(source)) links.push(image.src);
-  return links.flatMap((href) => parseEeveeRef(href) ?? []);
-}
-
 function markdownImages(source: string) {
   const images: { src: string; alt: string }[] = [];
   if (source.includes("!["))
@@ -78,8 +64,7 @@ export function extractMarkdownRefs(
   role: "assistant" | "user" = "assistant",
 ): EeveeRef[] {
   const user = role === "user";
-  if (!/\]\(|\]:|@t-|<eevee:|eevee:file\//.test(source) && !(user && source.includes("<ticket ")))
-    return [];
+  if (!/\]\(|\]:|@t-|eevee:/.test(source) && !(user && source.includes("<ticket "))) return [];
   const lexer = user ? userMarkdown : markdown;
   const refs: EeveeRef[] = [];
   lexer.walkTokens(lexer.lexer(source), (token) => {

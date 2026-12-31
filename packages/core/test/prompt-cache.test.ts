@@ -142,8 +142,8 @@ test("Router and Worker enforce exact prompt-cache section ordering, concise pre
       routerBaseline.sections?.["shared-instructions"] ?? "",
       /Initial shared directive\./,
     );
-    assert.match(routerBaseline.sections?.references ?? "", /eevee:file\//);
-    assert.ok(routerBaseline.sections?.references?.includes("?workspace=ws-1#L18-L24"));
+    assert.match(routerBaseline.sections?.references ?? "", /eevee:ws-1\//);
+    assert.ok(routerBaseline.sections?.references?.includes("eevee:ws-1/src/main.ts#L18-L24"));
     const routerAgent = await project.root.agent(BACKGROUND_CONTEXT);
     const routerTool = (name: string) => routerAgent.tools.find((tool) => tool.name === name);
     assert.match(
@@ -292,7 +292,7 @@ test("a project directive appears once, separate from the built-in role and repo
     await waitFor(async () => (await systemEntries(workerConv)).length >= 1, "worker system entry");
 
     const routerSys = (await systemEntries(project.root))[0]?.model?.[0] as SystemMessage;
-    assert.ok(routerSys.sections?.references?.includes("?workspace="));
+    assert.ok(routerSys.sections?.references?.includes("eevee:ws-"));
     const workerSys = (await systemEntries(workerConv))[0]?.model?.[0] as SystemMessage;
     for (const { sections } of [routerSys, workerSys]) {
       const prompt = Object.values(sections ?? {}).join("\n");

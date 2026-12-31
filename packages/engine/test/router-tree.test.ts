@@ -167,7 +167,9 @@ test("message and image pages look up the real turn and apply filters before pag
           model: [
             reply(
               [
-                fauxText(`![Header](eevee:file/${name}.png) ${"text ".repeat(80)}`),
+                fauxText(
+                  `![Header](eevee:work/${name}.png) ${name === "after" ? "![Legacy](eevee:file/legacy.png) ![Query](eevee:work/q.png?workspace=work) " : ""}${"text ".repeat(80)}`,
+                ),
                 fauxToolCall("read", { path: "secret.txt" }, { id: name }),
               ],
               { timestamp, stopReason: "toolUse" },
@@ -190,7 +192,7 @@ test("message and image pages look up the real turn and apply filters before pag
     assert.equal(latest.hasMoreText, true);
     assert.equal(latest.text, undefined);
     assert.equal(latest.tools, undefined);
-    assert.deepEqual(latest.imageRefs, [{ src: "eevee:file/after.png", alt: "Header" }]);
+    assert.deepEqual(latest.imageRefs, [{ src: "eevee:work/after.png", alt: "Header" }]);
     const older = await client.getRouterTree(id, { ...images, before: latest.entryId });
     const first = older.rows[0];
     assert.ok(first && !older.older && older.newer);

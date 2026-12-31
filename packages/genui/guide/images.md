@@ -1,6 +1,6 @@
 # GenUI images and figures
 
-One image that already exists needs no block: `![what it shows](eevee:file/shots/home.png)` in Markdown. Use `Image` when it sits next to data or another image, or follows a choice. Use `Figure` when what is shown needs a remark: what changed, or what to look at.
+One image that already exists needs no block: `![what it shows](eevee:work/shots/home.png)` in Markdown. Use `Image` when it sits next to data or another image, or follows a choice. Use `Figure` when what is shown needs a remark: what changed, or what to look at.
 
 {{reference}}
 
@@ -8,8 +8,9 @@ One image that already exists needs no block: `![what it shows](eevee:file/shots
 
 - Show only files you have seen: made or listed in this conversation, or named in a report. Never guess a path, or describe an image you haven't looked at.
 - `alt` says what is in the image. `caption` says why it matters. If they would say the same, leave out the Figure.
-- Links lead to image files in a workspace. Encode special characters, such as `%20` for a space. Use the exact workspace key from the project, as in `eevee:file/shots/home.png?workspace=ws-2`.
-- A block can choose between links that are written out in it, but can't build one: `eevee:file/shots/${name}.png` is refused.
+- Links lead to image files in a workspace. Use `eevee:work/...` for project files, `eevee:ws-2/...` with the actual numeric workspace key for an external workspace, or `eevee:p-7k3m9x2d6r/ws-2/...` when project scope is needed. Encode special characters, such as `%20` for a space.
+- `src` has no `?diff` or `#L...` view and cannot use `eevee:a-7`, an imported original. Link to a view with `Link` instead.
+- A block can choose between links that are written out in it, but can't build one: `eevee:work/shots/${name}.png` is refused.
 - Eevee sets the size, and opens the file on a click.
 
 ## Compare two images
@@ -19,10 +20,10 @@ Side by side, each with its own remark. The fix keeps the button in view.
 ```genui
 <Grid cols={2}>
   <Figure caption="Before: half of the button can't be reached.">
-    <Image src="eevee:file/shots/before.png" alt="Checkout page with the navigation bar over the Pay button" />
+    <Image src="eevee:work/shots/before.png" alt="Checkout page with the navigation bar over the Pay button" />
   </Figure>
   <Figure caption="After: the button stays above the bar.">
-    <Image src="eevee:file/shots/after.png" alt="Checkout page with the Pay button above the navigation bar" />
+    <Image src="eevee:p-7k3m9x2d6r/work/shots/after.png" alt="Checkout page with the Pay button above the navigation bar" />
   </Figure>
 </Grid>
 ```
@@ -33,8 +34,8 @@ Keep the link with the data it belongs to. The candidate loads faster and looks 
 
 ```genui
 const BUILDS = [
-  { id: "current", build: "Current", ms: 840, shot: "eevee:file/shots/current.png" },
-  { id: "candidate", build: "Candidate", ms: 610, shot: "eevee:file/shots/candidate.png" },
+  { id: "current", build: "Current", ms: 840, shot: "eevee:work/shots/current.png" },
+  { id: "candidate", build: "Candidate", ms: 610, shot: "eevee:ws-2/shots/candidate.png" },
 ]
 const [id, setId] = useState("candidate")
 

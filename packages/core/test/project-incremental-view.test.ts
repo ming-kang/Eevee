@@ -43,7 +43,7 @@ test("toTicket projects record fields, takes max Worker updatedAt, and hides int
         {
           id: "w-1" as never,
           title: "One",
-          cwd: "C:/tmp",
+          cwd: "eevee:work/",
           startedAt: now - 5,
           updatedAt: now + 50,
           editedPaths: ["a.ts"],
@@ -51,7 +51,7 @@ test("toTicket projects record fields, takes max Worker updatedAt, and hides int
         {
           id: "w-2" as never,
           title: "Two",
-          cwd: "C:/tmp",
+          cwd: "eevee:work/",
           startedAt: now - 3,
           updatedAt: now + 30,
           closedAt: now + 40,

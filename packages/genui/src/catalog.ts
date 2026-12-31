@@ -1,9 +1,7 @@
 import { isMoment } from "./dates.ts";
-import { imageProblem } from "./image-ref.ts";
+import { imageProblem, linkProblem } from "./image-ref.ts";
 import { LIMITS } from "./limits.ts";
 import { describe, Element, isRecord, type Rec, record, UNKNOWN } from "./values.ts";
-
-const LINK = /^(?:https?:\/\/[^\s/?#]|eevee:[a-z])/i;
 
 export type PropType =
   | "string"
@@ -166,12 +164,11 @@ export function checkProp(spec: FieldSpec, value: unknown, kind: string): Checke
       if (!value.every((n) => n === null || n === UNKNOWN || Number.isFinite(n)))
         return { problem: "needs numbers or null for missing readings" };
       return { value };
-    case "link":
+    case "link": {
       if (typeof value !== "string") break;
-      if (LINK.test(value) && value.length <= LIMITS.linkChars) return { value };
-      return {
-        problem: `must be an http(s) URL or an eevee: link, not ${JSON.stringify(value.slice(0, 40))}`,
-      };
+      const problem = linkProblem(value);
+      return problem === undefined ? { value } : { problem };
+    }
     case "image": {
       if (typeof value !== "string") break;
       const problem = imageProblem(value);

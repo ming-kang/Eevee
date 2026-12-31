@@ -783,14 +783,14 @@ test("exportConfig includeSecrets/AbortSignal and deleteProvider affectedRoles",
 });
 
 test("project images use safe workspace references and attachment MIME or filename", () => {
-  for (const src of ["eevee:file/docs/a%20b.png?workspace=ws-1", "./docs/header.JPG"])
+  for (const src of ["eevee:ws-1/docs/a%20b.png", "./docs/header.JPG"])
     assert.ok(isProjectImage(src), src);
   for (const src of [
     "https://example.com/a.jpg",
     "//example.com/b.png",
     "data:image/png;base64,eA==",
     "/api/test.png",
-    "eevee:file/%2E%2E/secret.png",
+    "eevee:work/%2E%2E/secret.png",
     "C:/secret.png",
     "notes.txt",
   ])
@@ -816,7 +816,7 @@ test("Tree rows can carry a complete readable message independently of its searc
         promptPreview: "What?",
         hasMoreText: true,
         files: [{ kind: "workspace", workspace: "ws-1", path: "a.jpg" }],
-        imageRefs: [{ src: "eevee:file/b.png", alt: "b" }],
+        imageRefs: [{ src: "eevee:work/b.png", alt: "b" }],
       },
     ],
   });

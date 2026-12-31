@@ -31,8 +31,11 @@ import { fitImages } from "@earendil-works/pi-durable/images/fit";
 import { type ImageProcessor, imageLimits } from "@earendil-works/pi-durable/tools";
 import {
   API_PREFIX,
+  formatEeveeRef,
+  isProjectImage,
   type ProjectDetail,
   ProjectId,
+  parseEeveeRef,
   type ResolveProjectFileResponse,
   type Workspace,
   type WorkspaceFile,
@@ -51,6 +54,8 @@ import {
 import { getWorkspaceGitDiff } from "../src/workspace-git.ts";
 import { writeWorkspaceFile } from "../src/workspace-preview.ts";
 import {
+  apiError,
+  createRouterWork,
   roots as fixtureRoots,
   TEST_PROJECT_ID,
   waitFor,
@@ -384,7 +389,7 @@ test("Pi writes through native aliases and workspace links refresh both warm tre
       await tree();
       for (const [name, path] of [
         ["native.md", join(alias, "native.md")],
-        ["uri.md", `eevee:file/src/uri.md?workspace=${root.key}`],
+        ["uri.md", `eevee:${root.key}/src/uri.md`],
       ] as const) {
         nextPath = path;
         await client.sendRouterMessage(project.id, { text: `Create ${name}` });
@@ -1155,54 +1160,49 @@ test("fitImages omits malformed base64 without invoking the processor", async ()
   }
 });
 
-test("links and mentions reject ambiguous root labels, shadows and same-name files in either order", async () => {
+test("explicit file references use only their key while @ mentions still search roots", async () => {
   await withTempDir(async (dir) => {
     const a = join(dir, "a");
     const b = join(dir, "b");
-    const other = join(dir, "other", "b");
-    for (const root of [join(a, "b"), b, other]) {
-      await mkdir(root, { recursive: true });
-      await writeFile(join(root, "notes.txt"), root);
-    }
-    await writeFile(join(a, "notes.txt"), a);
-    await writeFile(join(b, "unique.txt"), b);
-    const ambiguous = {
-      code: "invalid_request",
-      message: /Ambiguous workspace path.*workspace=ws-/,
-    };
-    const all = fixtureRoots(a, b, other);
-    const roots = all.slice(0, 2);
-    for (const current of [roots, roots.toReversed(), all.slice(1)]) {
-      for (const path of ["notes.txt", "b/notes.txt"])
-        await assert.rejects(resolveWorkspaceRef(current, { path }), ambiguous);
+    await mkdir(join(a, "b"), { recursive: true });
+    await mkdir(b);
+    await writeFile(join(a, "b", "notes.txt"), "nested");
+    await writeFile(join(a, "notes.txt"), "top a");
+    await writeFile(join(b, "notes.txt"), "own");
+    await writeFile(join(b, "only-b.txt"), "only b");
+    const roots = fixtureRoots(a, b);
+    for (const current of [roots, roots.toReversed()]) {
       const { files } = await buildUserMessageContent({
         workspaces: current,
-        text: `@notes.txt @b/notes.txt @"${join(b, "unique.txt")}"`,
+        text: "@notes.txt @b/notes.txt",
       });
       assert.deepEqual(files, []);
-      for (const path of ["unique.txt", "b/unique.txt"])
-        assert.equal((await fileOf(resolveWorkspaceRef(current, { path }))).workspace, "ws-2");
+      const exact = await fileOf(
+        resolveWorkspaceRef(current, { workspace: "ws-1", path: "b/notes.txt" }),
+      );
+      assert.deepEqual([exact.workspace, exact.path], ["ws-1", "b/notes.txt"]);
+      const keyed = await fileOf(
+        resolveWorkspaceRef(current, { workspace: "ws-2", path: "notes.txt" }),
+      );
+      assert.equal(keyed.workspace, "ws-2");
+      await assert.rejects(
+        resolveWorkspaceRef(current, { workspace: "ws-2", path: "b/notes.txt" }),
+        { code: "file_not_found" },
+      );
+      await assert.rejects(
+        resolveWorkspaceRef(current, { workspace: "ws-99", path: "notes.txt" }),
+        { code: "workspace_not_found" },
+      );
     }
-
-    const exact = await fileOf(
-      resolveWorkspaceRef(roots, { workspace: "ws-1", path: "b/notes.txt" }),
-    );
-    assert.deepEqual([exact.workspace, exact.path], ["ws-1", "b/notes.txt"]);
-    const keyed = await fileOf(
-      resolveWorkspaceRef(roots, { workspace: "ws-2", path: "notes.txt" }),
-    );
-    assert.equal(keyed.workspace, "ws-2");
-    await assert.rejects(resolveWorkspaceRef(roots, { workspace: "ws-2", path: "b/notes.txt" }), {
-      code: "file_not_found",
-    });
     const { files } = await buildUserMessageContent({
       workspaces: roots,
-      text: "@b/unique.txt @unique.txt",
+      text: "@only-b.txt",
     });
     assert.equal(files.length, 1);
-    const [file] = files;
-    assert.ok(file?.kind === "workspace");
-    assert.deepEqual([file.workspace, file.path], ["ws-2", "unique.txt"]);
+    assert.deepEqual(
+      files.map((file) => file.kind === "workspace" && [file.workspace, file.path]),
+      [["ws-2", "only-b.txt"]],
+    );
     await assert.rejects(
       resolveWorkspaceRef(roots, { workspace: "ws-1", path: "../b/notes.txt" }),
       { code: "path_outside_workspace" },
@@ -1211,81 +1211,178 @@ test("links and mentions reject ambiguous root labels, shadows and same-name fil
       resolveWorkspaceRef(roots, { workspace: "ws-1", path: join(b, "notes.txt") }),
       { code: "path_outside_workspace" },
     );
-    const deleted = async (root: string, path: string) => root === a && path === "unique.txt";
-    await assert.rejects(resolveWorkspaceRef(roots, { path: "unique.txt" }, deleted), ambiguous);
+    const deleted = async (root: string, path: string) => root === a && path === "gone.txt";
     const diff = await fileOf(
-      resolveWorkspaceRef(roots, { workspace: "ws-1", path: "unique.txt" }, deleted),
+      resolveWorkspaceRef(roots, { workspace: "ws-1", path: "gone.txt" }, deleted),
     );
     assert.deepEqual([diff.workspace, diff.size], ["ws-1", 0]);
   });
 });
 
-test("Router file resolution uses the reply's workspace even before the first visit", async () => {
+test("explicit file and image links carry root keys with views and legacy file URLs are invalid", () => {
+  assert.equal(
+    formatEeveeRef({ kind: "file", workspace: "work", path: "dir/a b.png" }),
+    "eevee:work/dir/a%20b.png",
+  );
+  const viewed = formatEeveeRef({
+    kind: "file",
+    workspace: "ws-2",
+    path: "path",
+    diff: true,
+    start: 18,
+    end: 24,
+  });
+  assert.equal(viewed, "eevee:ws-2/path?diff#L18-L24");
+  assert.deepEqual(parseEeveeRef(viewed), {
+    kind: "file",
+    workspace: "ws-2",
+    path: "path",
+    diff: true,
+    start: 18,
+    end: 24,
+  });
+  assert.deepEqual(parseEeveeRef("eevee:work/report.png#L2"), {
+    kind: "file",
+    workspace: "work",
+    path: "report.png",
+    start: 2,
+  });
+  for (const legacy of [
+    "eevee:file/report.png",
+    "eevee:file/report.png?workspace=ws-2",
+    "eevee:work/report.png?workspace=work",
+    "eevee:ws-2/report.png?workspace=ws-1",
+  ]) {
+    assert.equal(parseEeveeRef(legacy), undefined, legacy);
+    assert.equal(isProjectImage(legacy), false, legacy);
+  }
+  assert.equal(isProjectImage("eevee:work/report.png"), true);
+  assert.equal(isProjectImage("eevee:ws-2/report.png?diff#L18-L24"), true);
+});
+
+test("origin links resolve in author's work and explicit keys never guess or redirect", async () => {
   await withTestEngine(
-    async ({ client, dir }) => {
-      const roots = [join(dir, "research"), join(dir, "docs")];
-      for (const root of roots) {
-        await mkdir(root);
-        await writeFile(join(root, "paper.md"), root);
-      }
-      await writeFile(join(dir, "research", "only.md"), "first");
-      const { project } = await client.createProject({ title: "Paper", workspaces: roots });
-      await client.sendRouterMessage(project.id, { text: "Show me the draft" });
+    async ({ client, engine, dir, url }) => {
+      const researchPath = join(dir, "research");
+      const docsPath = join(dir, "docs");
+      await mkdir(researchPath);
+      await mkdir(docsPath);
+      await writeFile(join(researchPath, "paper.md"), "research paper");
+      await writeFile(join(docsPath, "paper.md"), "docs paper");
+      await writeFile(join(researchPath, "only-research.md"), "unique only");
+      await writeFile(join(dir, "outside.md"), "outside");
+      let { project } = await client.createProject({
+        title: "Paper",
+        workspaces: [researchPath, docsPath],
+      });
+      const { id, workDir } = project;
+      await writeFile(join(workDir, "paper.md"), "work paper");
+      await writeFile(join(workDir, "unprinted.md"), "work unprinted");
+      const researchKey = project.workspaces[0]?.key;
+      const docsKey = project.workspaces[1]?.key;
+      assert.ok(researchKey && docsKey);
+      const docsRoot = project.workspaces[1];
+      assert.ok(docsRoot);
+
+      const rawText = async (workspace: string, path: string) => {
+        const response = await fetch(
+          `${url}${API_PREFIX}/projects/${id}/files/raw?workspace=${encodeURIComponent(workspace)}&relPath=${encodeURIComponent(path)}`,
+        );
+        assert.equal(response.status, 200);
+        return response.text();
+      };
+      assert.equal(await rawText("work", "paper.md"), "work paper");
+      assert.equal(await rawText(researchKey, "paper.md"), "research paper");
+      assert.equal(await rawText(docsKey, "paper.md"), "docs paper");
+
+      await client.sendRouterMessage(id, { text: "Show me the draft" });
       await waitFor(
-        async () => (await client.getProjectState(project.id)).router.activity === "idle",
+        async () => (await client.getProjectState(id)).router.activity === "idle",
         "Router idle",
       );
-      const { entries } = await client.listAgentEntries(project.id, { kind: "router" });
+      const { entries } = await client.listAgentEntries(id, { kind: "router" });
       const reply = entries.findLast((entry) =>
         entry.model?.some((message) => message.role === "assistant"),
       );
-      assert.ok(reply);
-      const ref = { path: "paper.md", origin: { entryId: reply.id } };
-      const research = project.workspaces[0]?.key;
-      assert.ok(research);
-      const { project: reordered } = await client.updateProject(
-        project.id,
-        workspaceUpdate(project, project.workspaces.toReversed()),
+      const userEntry = entries.find((entry) =>
+        entry.model?.some((message) => message.role === "user"),
       );
-      const missing = (error: unknown) =>
-        error instanceof EeveeApiError && error.error.code === "file_not_found";
-      await writeFile(join(dir, "docs", "only.md"), "shadow");
-      const bound = { ...ref, path: "only.md" };
-      assert.equal(
-        (await fileOf(client.resolveProjectFile(project.id, bound))).workspace,
-        research,
+      assert.ok(reply && userEntry);
+
+      using work = await createRouterWork(engine, id);
+      const ticket = await work.create({ content: "# Ticket\n" });
+      const replyOrigin = { entryId: reply.id };
+      const origins = [
+        replyOrigin,
+        { entryId: userEntry.id },
+        { ticketId: ticket.id, revision: ticket.revision },
+      ];
+      for (const origin of origins) {
+        const paper = await fileOf(client.resolveProjectFile(id, { path: "paper.md", origin }));
+        assert.equal(paper.workspace, "work");
+        assert.equal(await rawText(paper.workspace, paper.path), "work paper");
+        const unprinted = await fileOf(
+          client.resolveProjectFile(id, { path: "unprinted.md", origin }),
+        );
+        assert.deepEqual([unprinted.workspace, unprinted.path], ["work", "unprinted.md"]);
+      }
+
+      for (const path of ["paper.md", "only-research.md", join(researchPath, "paper.md")]) {
+        await assert.rejects(
+          client.resolveProjectFile(id, { path }),
+          apiError(400, "invalid_request"),
+        );
+      }
+      await assert.rejects(
+        client.resolveProjectFile(id, { workspace: "work", path: "../outside.md" }),
+        apiError(400, "path_outside_workspace"),
       );
-      await assert.rejects(client.resolveProjectFile(project.id, ref), missing);
+      await assert.rejects(
+        client.resolveProjectFile(id, { workspace: researchKey, path: join(dir, "outside.md") }),
+        apiError(400, "path_outside_workspace"),
+      );
+      await assert.rejects(
+        client.resolveProjectFile(id, { path: "paper.md", origin: { entryId: 999_999 } }),
+        apiError(404, "file_not_found"),
+      );
+
+      await assert.rejects(
+        client.resolveProjectFile(id, { workspace: "ws-999999", path: "paper.md" }),
+        apiError(404, "workspace_not_found"),
+      );
+
+      ({ project } = await client.updateProject(id, workspaceUpdate(project, [docsRoot])));
+      await assert.rejects(
+        client.resolveProjectFile(id, {
+          workspace: researchKey,
+          path: "paper.md",
+          origin: { entryId: reply.id },
+        }),
+        apiError(404, "workspace_not_found"),
+      );
+      ({ project } = await client.updateProject(
+        id,
+        workspaceUpdate(project, [docsRoot, { path: researchPath }]),
+      ));
+      const replacement = project.workspaces[1];
+      assert.ok(replacement && replacement.key !== researchKey);
+      await assert.rejects(
+        client.resolveProjectFile(id, { workspace: researchKey, path: "paper.md" }),
+        apiError(404, "workspace_not_found"),
+      );
+      const explicitNew = await fileOf(
+        client.resolveProjectFile(id, { workspace: replacement.key, path: "paper.md" }),
+      );
+      assert.equal(explicitNew.workspace, replacement.key);
+      assert.equal(await rawText(explicitNew.workspace, explicitNew.path), "research paper");
       assert.equal(
-        (await fileOf(client.resolveProjectFile(project.id, { ...ref, workspace: research })))
+        (await fileOf(client.resolveProjectFile(id, { path: "paper.md", origin: replyOrigin })))
           .workspace,
-        research,
-      );
-      await assert.rejects(
-        client.resolveProjectFile(project.id, { path: ref.path }),
-        (error: unknown) =>
-          error instanceof EeveeApiError && error.error.code === "invalid_request",
-      );
-      await client.updateProject(
-        project.id,
-        workspaceUpdate(reordered, project.workspaces.slice(1)),
-      );
-      await assert.rejects(client.resolveProjectFile(project.id, ref), missing);
-      await assert.rejects(
-        client.resolveProjectFile(project.id, bound),
-        (error: unknown) =>
-          error instanceof EeveeApiError &&
-          ["file_not_found", "workspace_not_found"].includes(error.error.code),
-      );
-      await assert.rejects(
-        client.resolveProjectFile(project.id, { ...ref, workspace: research }),
-        (error: unknown) =>
-          error instanceof EeveeApiError && error.error.code === "workspace_not_found",
+        "work",
       );
     },
     {
-      responseFactory: () =>
-        fauxAssistantMessage("[Draft](eevee:file/paper.md) and [source](eevee:file/only.md#L1)"),
+      responseFactory: () => fauxAssistantMessage("[Draft](paper.md)"),
     },
   );
 });
@@ -1395,61 +1492,85 @@ test("file references resolve exactly, never to a similarly named file elsewhere
     await writeFile(join(first, "out", "paper.md"), "first");
     await writeFile(join(second, "paper.md"), "second");
     await writeFile(join(second, "out", "paper.md"), "second output");
-    const missing = (error: unknown) =>
-      error instanceof EeveeApiError && error.error.code === "file_not_found";
+    await writeFile(join(first, "paper.md"), "first root paper");
     const engine = await Engine.open({ dataDir: join(dir, "data") });
     const server = await startEngineHttpServer(engine, { port: 0, webDistDir: false });
     try {
       const client = createEeveeClient({ baseUrl: server.url });
       const { project } = await client.createProject({ title: "Paper", workspaces: [first] });
+      const oldKey = project.workspaces[0]?.key;
+      assert.ok(oldKey);
+      await mkdir(join(project.workDir, "out"), { recursive: true });
+      await writeFile(join(project.workDir, "paper.md"), "work paper");
+      await writeFile(join(project.workDir, "out", "paper.md"), "work out paper");
+      const raw = async (workspace: string, path: string) => {
+        const response = await fetch(
+          `${server.url}${API_PREFIX}/projects/${project.id}/files/raw?workspace=${encodeURIComponent(workspace)}&relPath=${encodeURIComponent(path)}`,
+        );
+        assert.equal(response.status, 200);
+        return response.text();
+      };
       const output = await fileOf(
-        client.resolveProjectFile(project.id, {
-          workspace: project.workspaces[0]?.key,
-          path: "out/paper.md",
-        }),
+        client.resolveProjectFile(project.id, { workspace: oldKey, path: "out/paper.md" }),
       );
       assert.deepEqual(
         [output.workspace, output.path, output.label],
-        [project.workspaces[0]?.key, "out/paper.md", "first/out/paper.md"],
+        [oldKey, "out/paper.md", "first/out/paper.md"],
       );
-      await assert.rejects(client.resolveProjectFile(project.id, { path: "paper.md" }), missing);
+      for (const path of ["paper.md", "out/paper.md", "first/out/paper.md"]) {
+        await assert.rejects(
+          client.resolveProjectFile(project.id, { path }),
+          apiError(400, "invalid_request"),
+        );
+      }
+      await assert.rejects(
+        client.resolveProjectFile(project.id, {
+          workspace: oldKey,
+          path: join(first, "out", "paper.md"),
+        }),
+        apiError(400, "path_outside_workspace"),
+      );
+
       const { project: replaced } = await client.updateProject(
         project.id,
         workspaceUpdate(project, [{ path: second }]),
       );
-      const outside = (error: unknown) =>
-        error instanceof EeveeApiError && error.error.code === "path_outside_workspace";
+      const secondKey = replaced.workspaces[0]?.key;
+      assert.ok(secondKey && secondKey !== oldKey);
       await assert.rejects(
-        client.resolveProjectFile(project.id, { path: join(first, "out", "paper.md") }),
-        outside,
+        client.resolveProjectFile(project.id, { workspace: oldKey, path: "out/paper.md" }),
+        apiError(404, "workspace_not_found"),
       );
+      const primary = await fileOf(
+        client.resolveProjectFile(project.id, { workspace: secondKey, path: "paper.md" }),
+      );
+      assert.deepEqual([primary.workspace, primary.path], [secondKey, "paper.md"]);
+      assert.equal(await raw(primary.workspace, primary.path), "second");
+
       const { project: restored } = await client.updateProject(
         project.id,
         workspaceUpdate(replaced, [...replaced.workspaces, { path: first }]),
       );
       const firstKey = restored.workspaces[1]?.key;
-      assert.notEqual(firstKey, project.workspaces[0]?.key);
+      assert.ok(firstKey && firstKey !== oldKey);
       await assert.rejects(
-        client.resolveProjectFile(project.id, { workspace: output.workspace, path: output.path }),
-        (error: unknown) =>
-          error instanceof EeveeApiError && error.error.code === "workspace_not_found",
+        client.resolveProjectFile(project.id, { workspace: oldKey, path: output.path }),
+        apiError(404, "workspace_not_found"),
       );
       assert.deepEqual(
         await client.resolveProjectFile(project.id, { path: "", workspace: firstKey }),
         { directory: { workspace: firstKey, path: "" } },
       );
-      const labelled = await fileOf(
-        client.resolveProjectFile(project.id, { path: "first/out/paper.md" }),
-      );
-      assert.equal(labelled.workspace, firstKey);
-      const primary = await fileOf(client.resolveProjectFile(project.id, { path: "paper.md" }));
       assert.deepEqual(
-        [primary.workspace, primary.path],
-        [replaced.workspaces[0]?.key, "paper.md"],
+        await client.resolveProjectFile(project.id, { path: "out", workspace: firstKey }),
+        { directory: { workspace: firstKey, path: "out" } },
       );
-      assert.deepEqual(await client.resolveProjectFile(project.id, { path: "first/out" }), {
-        directory: { workspace: firstKey, path: "out" },
-      });
+      assert.equal(await raw("work", "paper.md"), "work paper");
+      assert.equal(await raw(firstKey, "paper.md"), "first root paper");
+      assert.deepEqual(
+        await client.resolveProjectFile(project.id, { workspace: "work", path: "" }),
+        { directory: { workspace: "work", path: "" } },
+      );
     } finally {
       await server.close();
       await engine.close();

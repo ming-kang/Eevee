@@ -53,10 +53,10 @@ test("reading pages keep complete readable Markdown and quotes, filters return e
 
 test("message lists keep compact excerpts and only project Markdown images", () => {
   const text = [
-    "![表头](eevee:file/screens/table%201.png?workspace=ws-1)",
+    "![表头](eevee:ws-1/screens/table%201.png)",
     "![figure](docs/figure.JPG)",
     "![external](https://example.org/image.png)",
-    "![unsafe](eevee:file/%2E%2E/private.png)",
+    "![unsafe](eevee:work/%2E%2E/private.png)",
     "![other](notes.md)",
     "`![sample](a.jpg)`",
     "```md\n![example](b.png)\n```",
@@ -76,7 +76,7 @@ test("message lists keep compact excerpts and only project Markdown images", () 
     assert.equal(row?.hasMoreText, true);
     assert.equal(row?.imageCount, 2);
     assert.deepEqual(row?.imageRefs, [
-      { src: "eevee:file/screens/table%201.png?workspace=ws-1", alt: "表头" },
+      { src: "eevee:ws-1/screens/table%201.png", alt: "表头" },
       { src: "docs/figure.JPG", alt: "figure" },
     ]);
   }
@@ -165,7 +165,7 @@ test("user tree previews only unwrap valid annotation envelopes and keep attachm
   const attachmentRow = readTree(treeIndex([[{ ...projected, id: 0 }]]), { source: "user" })
     .rows[0];
   assert.ok(projected.text.includes("eevee:a-1"));
-  assert.ok(projected.text.includes("eevee:file/notes.md?workspace=ws-1"));
+  assert.ok(projected.text.includes("eevee:ws-1/notes.md"));
   assert.equal(attachmentRow?.preview, "检查这张截图\nAttachment English words survive intact.");
   assert.equal(attachmentRow?.files?.length, 2);
   const full = readTree(treeIndex([[{ ...projected, id: 0 }]]), { around: 5 }).rows[0];

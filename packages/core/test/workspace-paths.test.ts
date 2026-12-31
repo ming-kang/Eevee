@@ -3,7 +3,7 @@ import { mkdir, mkdtemp, realpath, rm, symlink, writeFile } from "node:fs/promis
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { type TestContext, test } from "node:test";
-import { locateWorkspacePath, WorkspacePathError } from "../src/workspace-paths.ts";
+import { locateWorkspacePath } from "../src/workspace-paths.ts";
 
 async function setup(t: TestContext) {
   const temp = await mkdtemp(join(tmpdir(), "eevee-paths-"));
@@ -27,24 +27,19 @@ test("nested logical identities stay distinct and exact keys skip other roots", 
     const hit = await locateWorkspacePath(roots, request);
     assert.deepEqual(hit.target, request);
     assert.equal(hit.nativePath, join(docs.path, path));
-    await assert.rejects(
-      locateWorkspacePath(roots, { path: `docs/${path}` }),
-      (e: unknown) =>
-        e instanceof WorkspacePathError &&
-        e.code === "ambiguous_workspace" &&
-        e.candidates.length === 2 &&
-        e.message.includes("?workspace=ws-2"),
-    );
+    await assert.rejects(locateWorkspacePath(roots, { path: `docs/${path}` }), {
+      code: "workspace_not_found",
+    });
   }
   const broken = { ...app, path: join(dir, "gone") };
   assert.equal((await locateWorkspacePath([broken, docs], request)).binding, 1);
-  await assert.rejects(locateWorkspacePath([docs, broken], { path }), {
+  await assert.rejects(locateWorkspacePath([docs, broken], { workspace: broken.key, path }), {
     code: "workspace_unreadable",
   });
   const moved = { ...docs, path: join(dir, "moved"), binding: 5 };
   await mkdir(moved.path);
   await writeFile(join(moved.path, path), "C");
-  const hit = await locateWorkspacePath([moved], { path: `docs/${path}` }, { snapshot: [docs] });
+  const hit = await locateWorkspacePath([moved], request);
   assert.equal(hit.nativePath, join(moved.path, path));
   assert.equal(hit.binding, 5);
   await assert.rejects(locateWorkspacePath([{ ...docs, key: "ws-3" }], request), {

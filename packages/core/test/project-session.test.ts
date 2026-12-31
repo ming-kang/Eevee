@@ -427,7 +427,13 @@ test("verifyProjectDataFormat checks over a thousand workers with bounded concur
       workerIds.push(workerId);
       const run = await tx.doc(WorkerRunDoc, conversation.id);
       run.ticketId = ticketId;
-      run.worker = { id: workerId, title: `W${i}`, cwd: "/tmp", startedAt: now, updatedAt: now };
+      run.worker = {
+        id: workerId,
+        title: `W${i}`,
+        cwd: "eevee:work/",
+        startedAt: now,
+        updatedAt: now,
+      };
     }
     doc.ticket = {
       id: ticketId,

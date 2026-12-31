@@ -1,11 +1,16 @@
-import { basename, isAbsolute } from "node:path";
+import { basename, isAbsolute, resolve } from "node:path";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import type { Api, ImageContent, Model, TextContent } from "@earendil-works/pi-ai";
 import type { ExecutionEnv } from "@earendil-works/pi-durable/env";
 import { NodeExecutionEnv } from "@earendil-works/pi-durable/env/node";
 import type { ImageProcessor } from "@earendil-works/pi-durable/tools";
 import { utf8HeadClip, utf8TailClip } from "@eevee/agent";
-import { locateWorkspacePath, type UserInput, WorkspacePathError } from "@eevee/core";
+import {
+  locateWorkspacePath,
+  type UserInput,
+  type WorkspaceLocation,
+  WorkspacePathError,
+} from "@eevee/core";
 import {
   type AssetAttachment,
   formatEeveeRef,
@@ -37,6 +42,25 @@ function mentionCandidates(raw: string): string[] {
   return trimmed && trimmed !== path ? [path, trimmed] : [path];
 }
 
+async function findMention(roots: readonly Workspace[], name: string) {
+  let match: WorkspaceLocation | undefined;
+  for (const { key, path: root } of roots) {
+    const prefix = `${basename(resolve(root))}/`;
+    const paths = name.startsWith(prefix) ? [name, name.slice(prefix.length)] : [name];
+    for (const path of paths) {
+      try {
+        const location = await locateWorkspacePath(roots, { workspace: key, path });
+        if (match) return;
+        match = location;
+      } catch (error) {
+        if (!(error instanceof WorkspacePathError)) throw error;
+        if (error.code !== "file_not_found") return;
+      }
+    }
+  }
+  return match;
+}
+
 async function* selectedFiles(options: MessageOptions) {
   const seen = new Set<string>();
   function first(file: WorkspaceAttachment) {
@@ -57,11 +81,7 @@ async function* selectedFiles(options: MessageOptions) {
     tokens.add(token);
     for (const path of mentionCandidates(token)) {
       if (isAbsolute(path)) continue;
-      const match = await locateWorkspacePath(options.workspaces, { path }).catch(
-        (error: unknown) => {
-          if (!(error instanceof WorkspacePathError)) throw error;
-        },
-      );
+      const match = await findMention(options.workspaces, path);
       if (!match?.stats?.isFile()) continue;
       const file: WorkspaceAttachment = { kind: "workspace", ...match.target };
       if (first(file)) yield { file, path: match.nativePath };

@@ -29,7 +29,7 @@ export type MarkdownLinkTarget =
 function fileLink(projectId: ProjectId, ref: MarkdownFileRef): MarkdownLinkTarget {
   const { workspace, path, diff, start, end, heading } = ref;
   const route: FileTarget = {
-    projectId,
+    projectId: ref.projectId ?? projectId,
     view: "file",
     path,
     ...(diff && { mode: "diff" }),
@@ -72,7 +72,7 @@ export function markdownReference(href: string, source?: MarkdownSource) {
       : parseEeveeRef(href);
   if (ref?.kind !== "file") return ref;
   if (ref.workspace) return { ...ref, workspace: ref.workspace };
-  if (!source) return;
+  if (ref.projectId || !source) return;
   if ("workspace" in source) return { ...ref, workspace: source.workspace };
   return { ...ref, workspace: undefined, origin: source };
 }
@@ -104,7 +104,10 @@ export function parseMarkdownLink(
   }
   const ref = markdownReference(href, source);
   if (!ref) return;
-  if (ref.kind === "file") return projectId && fileLink(projectId, ref);
+  if (ref.kind === "file") {
+    const id = ref.projectId ?? projectId;
+    return id ? fileLink(id, ref) : undefined;
+  }
   const id = ref.projectId ?? projectId;
   if (!id) return;
   if (ref.kind === "asset") return { kind: "external", href: assetUrl(id, ref.assetId) };
@@ -119,18 +122,19 @@ export function parseMarkdownLink(
 export function workspaceImage(
   api: Pick<EeveeClient, "resolveProjectFile">,
   projectId: ProjectId,
-  { path, workspace, origin }: MarkdownFileRef,
+  { projectId: scopedProjectId, path, workspace, origin }: MarkdownFileRef,
 ) {
+  const id = scopedProjectId ?? projectId;
   return {
-    key: JSON.stringify([projectId, path, workspace, origin]),
+    key: JSON.stringify([id, path, workspace, origin]),
     async load(signal: AbortSignal) {
-      const result = await api.resolveProjectFile(projectId, { path, workspace, origin }, signal);
+      const result = await api.resolveProjectFile(id, { path, workspace, origin }, signal);
       if (!("file" in result) || !result.file.mimeType.startsWith("image/")) return null;
       const params = new URLSearchParams({
         workspace: result.file.workspace,
         relPath: result.file.path,
       });
-      return `${API_PREFIX}/projects/${projectId}/files/raw?${params}`;
+      return `${API_PREFIX}/projects/${id}/files/raw?${params}`;
     },
   };
 }

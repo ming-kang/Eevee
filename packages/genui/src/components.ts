@@ -568,7 +568,7 @@ export const CATALOG = {
       src: {
         type: "image",
         required: true,
-        doc: "eevee:file/path. Write each link out whole in the block; it can't be assembled.",
+        doc: "eevee:work/shots/home.png or eevee:ws-2/shots/home.png. Write each link out whole in the block; it can't be assembled.",
       },
       alt: {
         type: "string",
@@ -804,6 +804,6 @@ export const REPLACEMENTS = {
   Switch: "Use <Checkbox>.",
   Textarea: "Use <Input rows={3}> for short notes. Longer text belongs in the composer.",
   Worker: 'Use <Link href="eevee:w-42">.',
-  File: 'Use <Link href="eevee:file/path">.',
+  File: 'Use <Link href="eevee:work/src/main.ts">.',
   Delivery: 'Use <Link href="eevee:w-42/m-318"> to the Worker message that reports it.',
 } as const satisfies Readonly<Record<string, string>>;

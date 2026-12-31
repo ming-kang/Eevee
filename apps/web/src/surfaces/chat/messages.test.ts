@@ -65,8 +65,8 @@ test("UTF-16 offsets invert the Composer's exact prompt order across thresholds,
   assert.deepEqual(splitPastedSegments("raw\n\ntext"), { bodyText: "raw\n\ntext", items: [] });
 });
 
-test("copy preserves the original message and carries selected files by key", () => {
-  const text = "[短写](eevee:file/only.md)\n\n  *raw*";
+test("copy preserves the original message and carries selected files by root link", () => {
+  const text = "[短写](eevee:ws-1/only.md)\n\n  *raw*";
   assert.equal(messageText({ kind: "assistant", key: "x", streaming: false, text }), text);
   assert.equal(
     messageText({
@@ -81,7 +81,7 @@ test("copy preserves the original message and carries selected files by key", ()
         files: [{ kind: "workspace", workspace: "ws-2", path: "文 件.md" }],
       },
     }),
-    `eevee:file/only.md?workspace=ws-1\n\n${text}\n\neevee:file/%E6%96%87%20%E4%BB%B6.md?workspace=ws-2`,
+    `eevee:ws-1/only.md\n\n${text}\n\neevee:ws-2/%E6%96%87%20%E4%BB%B6.md`,
   );
 });
 

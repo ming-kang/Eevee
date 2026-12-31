@@ -154,8 +154,8 @@ Collect a choice for the next request. The review found two issues. Fix the lost
 
 ```genui
 const ISSUES = [
-  { id: "draft", issue: "Draft lost on reload", severity: "High", link: "eevee:file/src/drafts.ts#L40" },
-  { id: "focus", issue: "Focus jumps after send", severity: "Medium", link: "eevee:file/src/composer.ts#L112" },
+  { id: "draft", issue: "Draft lost on reload", severity: "High", link: "eevee:work/src/drafts.ts#L40" },
+  { id: "focus", issue: "Focus jumps after send", severity: "Medium", link: "eevee:work/src/composer.ts#L112" },
 ]
 const [picked, setPicked] = useState(["draft"])
 

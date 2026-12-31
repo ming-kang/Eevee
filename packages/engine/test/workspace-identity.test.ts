@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { test } from "node:test";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import { fauxAssistantMessage } from "@earendil-works/pi-ai";
-import { type ProjectSummary, routerInputData, type Workspace } from "@eevee/protocol";
+import { API_PREFIX, type ProjectSummary, routerInputData, type Workspace } from "@eevee/protocol";
 import { apiError, withTempDir, withTestEngine } from "./helpers.ts";
 
 function change(project: ProjectSummary, ...roots: Pick<Workspace, "path" | "key">[]) {
@@ -29,7 +29,7 @@ test("workspace identities follow explicit moves across a HOME relocation, not r
     const config = {
       dir,
       userHomeDir: null,
-      responseFactory: () => fauxAssistantMessage("[readme](eevee:file/readme.md)"),
+      responseFactory: () => fauxAssistantMessage("[readme](readme.md)"),
     };
     const { prior, entryId, root, second } = await withTestEngine(
       async ({ client, engine }) => {
@@ -70,6 +70,7 @@ test("workspace identities follow explicit moves across a HOME relocation, not r
         assert.ok(entry);
         const file = entries.flatMap((e) => routerInputData(e)?.files ?? [])[0];
         assert.ok(file?.kind === "workspace" && file.workspace === root.key);
+        await writeFile(join(project.workDir, "readme.md"), "Work copy");
         const { project: prior } = await client.updateProject(
           project.id,
           change(project, second, root),
@@ -86,7 +87,7 @@ test("workspace identities follow explicit moves across a HOME relocation, not r
     await rename(home, next);
     await rename(a, moved);
     await withTestEngine(
-      async ({ client }) => {
+      async ({ client, url }) => {
         const { id } = prior;
         assert.deepEqual((await client.getProject(id)).project.workspaces, [second, root]);
         const { project: current } = await client.updateProject(
@@ -97,10 +98,32 @@ test("workspace identities follow explicit moves across a HOME relocation, not r
         assert.ok(updated);
         assert.equal(updated.key, root.key);
         assert.notEqual(updated.binding, root.binding);
-        const query = { path: "readme.md", origin: { entryId } };
-        const result = await client.resolveProjectFile(id, query);
-        assert.ok("file" in result && result.file.workspace === root.key);
-        const target = { workspace: root.key, path: query.path };
+        const originQuery = { path: "readme.md", origin: { entryId } };
+        const originFile = await client.resolveProjectFile(id, originQuery);
+        assert.ok("file" in originFile && originFile.file.workspace === "work");
+        assert.equal(
+          await (
+            await fetch(
+              `${url}${API_PREFIX}/projects/${id}/files/raw?workspace=work&relPath=readme.md`,
+            )
+          ).text(),
+          "Work copy",
+        );
+        const target = { workspace: root.key, path: originQuery.path };
+        const externalFile = await client.resolveProjectFile(id, target);
+        assert.ok("file" in externalFile && externalFile.file.workspace === root.key);
+        await assert.rejects(
+          client.resolveProjectFile(id, { path: "readme.md" }),
+          apiError(400, "invalid_request"),
+        );
+        await assert.rejects(
+          client.resolveProjectFile(id, { path: "readme.md", origin: { entryId: 999_999 } }),
+          apiError(404, "file_not_found"),
+        );
+        await assert.rejects(
+          client.resolveProjectFile(id, { workspace: "ws-999999", path: "readme.md" }),
+          apiError(404, "workspace_not_found"),
+        );
         assert.equal((await client.listFileThreads(id, target)).exchanges.length, 1);
         const path = join(moved, target.path);
         const expectedMtime = (await stat(path)).mtimeMs;
@@ -134,9 +157,19 @@ test("workspace identities follow explicit moves across a HOME relocation, not r
         const replacement = replaced.workspaces[1];
         assert.ok(replacement);
         assert.equal(replacement.key, "ws-3");
-        await assert.rejects(client.resolveProjectFile(id, query), apiError(404));
+        await assert.rejects(
+          client.resolveProjectFile(id, target),
+          apiError(404, "workspace_not_found"),
+        );
+        const stillWork = await client.resolveProjectFile(id, originQuery);
+        assert.ok("file" in stillWork && stillWork.file.workspace === "work");
+        const replacedFile = await client.resolveProjectFile(id, {
+          workspace: replacement.key,
+          path: "readme.md",
+        });
+        assert.ok("file" in replacedFile && replacedFile.file.workspace === replacement.key);
         assert.equal(
-          (await client.listFileThreads(id, { path: query.path, workspace: replacement.key }))
+          (await client.listFileThreads(id, { path: target.path, workspace: replacement.key }))
             .exchanges.length,
           0,
         );

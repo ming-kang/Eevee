@@ -1,5 +1,4 @@
 import type { ProjectId } from "@eevee/protocol";
-import { EeveeApiError } from "@eevee/protocol/client";
 import { useEffect, useState } from "react";
 import { client } from "../lib/client.ts";
 import { useQuery } from "../lib/use-query.ts";
@@ -11,14 +10,7 @@ async function findFiles(projectId: ProjectId, path: string, limit: number, sign
     limit,
     signal,
   });
-  if (files.length || !/[/.]/.test(path) || signal.aborted) return files;
-  try {
-    const match = await client.resolveProjectFile(projectId, { path }, signal);
-    return "file" in match ? [match.file] : [];
-  } catch (error) {
-    if (error instanceof EeveeApiError && error.status === 404) return [];
-    throw error;
-  }
+  return files;
 }
 
 export function useLookup(

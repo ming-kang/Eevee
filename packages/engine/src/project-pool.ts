@@ -41,7 +41,6 @@ import { createProjectAssertReady } from "./readiness.ts";
 import { openRouterIndex } from "./router-index.ts";
 import { KeyedSerialQueue } from "./serial-queue.ts";
 import type { EngineStore, ProjectDeletion } from "./store.ts";
-import { isDeletedWorkspaceFile } from "./workspace-git.ts";
 
 const RECOVERY_CONCURRENCY = 4;
 const DEFAULT_PROJECT_IDLE_MS = 5 * 60_000;
@@ -423,7 +422,6 @@ export class ProjectPool {
         allowSessionCreation: !initialized,
         config,
         models: this.#deps.models,
-        isDeletedWorkspaceFile,
         onFileWritten: this.#deps.onFileWritten,
         openRouterIndex: () => openRouterIndex(paths.routerIndex),
         openAsset: assets.open,

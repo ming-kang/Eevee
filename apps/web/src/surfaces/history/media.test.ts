@@ -15,13 +15,15 @@ const row: TreeRow = { entryId: 94, at: 0, source: "user", preview: "", marks: [
 
 test("History Markdown images are restricted to project image files", () => {
   for (const src of [
-    "eevee:file/.artifacts/a%20b.png?workspace=ws-1",
+    "eevee:ws-1/.artifacts/a%20b.png",
+    "eevee:work/cover.png",
     "./screens/a.JPEG",
     "图.webp",
   ])
     assert.equal(isProjectImage(src), true, src);
   for (const src of [
-    "eevee:file/%2e%2e/secret.png",
+    "eevee:file/.artifacts/a%20b.png?workspace=ws-1",
+    "eevee:ws-1/%2e%2e/secret.png",
     "C:/a.png",
     "//outside/a.png",
     "https://example.org/logo.png",

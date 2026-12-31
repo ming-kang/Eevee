@@ -6,7 +6,7 @@ import {
   SendMessageRequestSchema,
   validateWithSchema,
 } from "@eevee/protocol";
-import { parseHash } from "../route.ts";
+import { parseMarkdownLink } from "../render/links.ts";
 import {
   compactRequest,
   fileChoices,
@@ -305,7 +305,7 @@ test("pasted file URLs keep the selected workspace and do not guess a missing or
   const url = `${origin}/#/p/${project}/file?path=docs%2F中文+%231.md&line=2-5`;
   assert.equal(
     quoteLinks(`${url}&ws=ws-2`, project, origin),
-    "eevee:file/docs/%E4%B8%AD%E6%96%87%20%231.md?workspace=ws-2#L2-L5",
+    "eevee:ws-2/docs/%E4%B8%AD%E6%96%87%20%231.md#L2-L5",
   );
   for (const suffix of [
     "",
@@ -320,17 +320,40 @@ test("pasted file URLs keep the selected workspace and do not guess a missing or
   }
 });
 
-test("pasted foreign project file URLs sharing local workspace keys stay project-scoped and unmodified", () => {
+test("pasted foreign file URLs compact with project scope while lossy or untrusted URLs stay intact", () => {
   const local = ProjectId.parse("p-43e621adb6");
   const foreign = ProjectId.parse("p-1111111111");
   const origin = "http://localhost:5221";
   for (const workspace of ["ws-1", "ws-2", "work"]) {
     const url = `${origin}/#/p/${foreign}/file?ws=${workspace}&path=docs%2Fnote.md&line=3`;
-    assert.equal(parseHash(new URL(url).hash).ws, workspace);
-    assert.equal(quoteLinks(url, local, origin), url);
+    const compact = quoteLinks(url, local, origin);
+    assert.equal(compact, `eevee:${foreign}/${workspace}/docs/note.md#L3`);
+    assert.deepEqual(parseMarkdownLink(compact, local, origin), {
+      kind: "internal",
+      route: { projectId: foreign, view: "file", ws: workspace, path: "docs/note.md", line: "3" },
+    });
   }
-  const localUrl = `${origin}/#/p/${local}/file?ws=ws-2&path=docs%2Fnote.md`;
-  assert.equal(quoteLinks(localUrl, local, origin), "eevee:file/docs/note.md?workspace=ws-2");
+  const localUrl = `${origin}/#/p/${local}/file?ws=ws-2&path=docs%2Fnote.md&mode=diff`;
+  const localCompact = quoteLinks(localUrl, local, origin);
+  assert.equal(localCompact, "eevee:ws-2/docs/note.md?diff");
+  assert.deepEqual(parseMarkdownLink(localCompact, local, origin), {
+    kind: "internal",
+    route: { projectId: local, view: "file", ws: "ws-2", path: "docs/note.md", mode: "diff" },
+  });
+  const base = `${origin}/#/p/${foreign}/file`;
+  for (const link of [
+    `${base}?path=docs%2Fnote.md`,
+    `${base}?ws=ws-2&path=docs%2Fnote.md&revision=HEAD`,
+    `${base}?ws=ws-2&path=docs%2Fnote.md&page=2`,
+    `${base}?ws=ws-2&path=docs%2Fnote.md&mode=preview`,
+    `${base}?ws=ws-2&path=docs%2Fnote.md&line=bad`,
+    `${base}?ws=ws-2&ws=ws-3&path=docs%2Fnote.md`,
+    `${base}?ws=ws-02&path=docs%2Fnote.md`,
+    `${origin}/other#/p/${foreign}/file?ws=ws-2&path=docs%2Fnote.md`,
+    `http://untrusted.example/#/p/${foreign}/file?ws=ws-2&path=docs%2Fnote.md`,
+  ]) {
+    assert.equal(quoteLinks(link, local, origin), link, link);
+  }
 });
 
 test("pasted internal worker and task links do not degrade to ticket IDs", () => {

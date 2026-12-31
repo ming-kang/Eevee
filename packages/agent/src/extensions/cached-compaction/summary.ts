@@ -48,7 +48,12 @@ function addFileOp(fileOps: FileOperations, toolName: string, input: unknown): v
   if (input.startsWith("eevee:")) {
     const ref = parseEeveeRef(input);
     if (ref?.kind !== "file" || !ref.workspace || !ref.path) return;
-    path = formatEeveeRef({ kind: "file", workspace: ref.workspace, path: ref.path });
+    path = formatEeveeRef({
+      kind: "file",
+      projectId: ref.projectId,
+      workspace: ref.workspace,
+      path: ref.path,
+    });
   }
   switch (toolName) {
     case "read":

@@ -4,7 +4,12 @@ import { syncBuiltinESMExports } from "node:module";
 import { join } from "node:path";
 import test from "node:test";
 import type { Api, Model } from "@earendil-works/pi-ai";
-import { type AssetAttachment, AssetId, type MessageAttachment } from "@eevee/protocol";
+import {
+  type AssetAttachment,
+  AssetId,
+  type MessageAttachment,
+  parseEeveeRef,
+} from "@eevee/protocol";
 import { buildUserMessageContent } from "../src/workspace-attachments.ts";
 import { roots, withTempDir } from "./helpers.ts";
 
@@ -47,7 +52,10 @@ test("selected nested files and repeated typed mentions expose the same stable r
         ["ws-2"],
       );
       const model = JSON.stringify(content);
-      assert.ok(model.includes("eevee:file/%E4%B8%AD%E6%96%87%20%2B%20%231.md?workspace=ws-2"));
+      const href = "eevee:ws-2/%E4%B8%AD%E6%96%87%20%2B%20%231.md";
+      assert.ok(model.includes(href));
+      assert.deepEqual(parseEeveeRef(href), { kind: "file", workspace: "ws-2", path });
+      assert.equal(parseEeveeRef("eevee:file/notes.md?workspace=ws-2"), undefined);
       assert.ok(!model.includes(JSON.stringify(root).slice(1, -1)));
       assert.match(model, /selected text/);
     }

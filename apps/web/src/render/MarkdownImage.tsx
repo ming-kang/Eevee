@@ -81,6 +81,8 @@ export function MarkdownImage({
   )
     return <InlineImage src={src} alt={alt} linked={linked} />;
   const file = markdownReference(src, from);
-  if (!projectId || file?.kind !== "file") return alt;
-  return <WorkspaceImage projectId={projectId} file={file} alt={alt} linked={linked} />;
+  if (file?.kind !== "file") return alt;
+  const id = file.projectId ?? projectId;
+  if (!id) return alt;
+  return <WorkspaceImage projectId={id} file={file} alt={alt} linked={linked} />;
 }

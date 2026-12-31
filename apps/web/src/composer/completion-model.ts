@@ -79,7 +79,12 @@ export function quoteLinks(text: string, projectId: ProjectId, origin: string) {
   return text.replace(/https?:\/\/[^\s<>"'`]+/g, (link) => {
     try {
       const url = new URL(link);
-      if (url.origin !== origin || !url.hash.startsWith("#/p/")) return link;
+      if (
+        url.origin !== origin ||
+        !/^\/(?:index\.html)?$/.test(url.pathname) ||
+        !url.hash.startsWith("#/p/")
+      )
+        return link;
       const route = parseHash(url.hash);
       const params = new URLSearchParams(url.hash.split("?")[1]);
       if (
@@ -103,12 +108,23 @@ export function quoteLinks(text: string, projectId: ProjectId, origin: string) {
         return formatEeveeRef({ kind: "worker", ...scope, workerId: route.workerId });
       if (route.view === "ticket")
         return formatEeveeRef({ kind: "ticket", ...scope, ticketId: route.ticketId });
-      if (route.view === "file" && route.path && !scope.projectId) {
-        if (!route.ws || params.getAll("ws").length !== 1 || params.getAll("path").length !== 1)
+      if (route.view === "file" && route.path !== undefined) {
+        if (
+          !route.ws ||
+          params.getAll("ws").length !== 1 ||
+          params.getAll("path").length !== 1 ||
+          params.getAll("line").length > 1 ||
+          (params.has("line") && route.line === undefined) ||
+          (route.mode !== undefined && route.mode !== "diff") ||
+          route.entry !== undefined ||
+          route.panel !== undefined ||
+          route.q !== undefined
+        )
           return link;
         const [start, end] = route.line?.split("-").map(Number) ?? [];
         return formatEeveeRef({
           kind: "file",
+          ...scope,
           path: route.path,
           workspace: route.ws,
           start,

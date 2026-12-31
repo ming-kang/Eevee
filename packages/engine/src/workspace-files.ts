@@ -77,8 +77,7 @@ export function requireWorkspace(workspaces: readonly Workspace[], key: string):
 export function workspacePathError(error: WorkspacePathError): EngineError {
   const { code, message, path } = error;
   if (code === "workspace_not_found") return new EngineError(code, message);
-  if (code === "ambiguous_workspace" || code === "not_a_directory")
-    return new EngineError("invalid_request", message);
+  if (code === "not_a_directory") return new EngineError("invalid_request", message);
   return new EngineError(code, message, { params: { path } });
 }
 

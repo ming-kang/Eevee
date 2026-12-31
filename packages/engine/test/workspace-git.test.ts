@@ -14,7 +14,7 @@ import {
   parseGitStatusPorcelain,
   synthesizeUntrackedDiff,
 } from "../src/workspace-git.ts";
-import { roots, waitFor, withTempDir, withTestEngine } from "./helpers.ts";
+import { apiError, roots, waitFor, withTempDir, withTestEngine } from "./helpers.ts";
 
 const execFileAsync = promisify(execFile);
 
@@ -30,25 +30,36 @@ async function git(cwd: string, ...args: string[]): Promise<void> {
   await execFileAsync("git", args, { cwd, env });
 }
 
-test("a deleted file's diff resolves only in the workspace bound to the reply", async () => {
+test("deleted git diffs resolve in an explicit root or author's work without redirecting stale keys", async () => {
   await withTestEngine(
     async ({ client, dir }) => {
       const app = join(dir, "app");
       const docs = join(dir, "docs");
-      const path = "notes.md";
       for (const root of [app, docs]) {
         await mkdir(root);
         await git(root, "init");
-        await writeFile(join(root, path), root);
-        await writeFile(join(root, "gone.md"), root);
-        await git(root, "add", path, "gone.md");
-        await git(root, "commit", "-m", "add notes");
-        if (root === app) await unlink(join(root, "gone.md"));
       }
-      const { project } = await client.createProject({ workspaces: [app, docs] });
-      const { id, workspaceRevision } = project;
-      const [appRoot, docsRoot] = project.workspaces.map(({ key, path }) => ({ key, path }));
-      assert.ok(appRoot && docsRoot);
+      await writeFile(join(app, "notes.md"), app);
+      await writeFile(join(app, "gone.md"), app);
+      await git(app, "add", "notes.md", "gone.md");
+      await git(app, "commit", "-m", "app files");
+      await unlink(join(app, "gone.md"));
+      await writeFile(join(docs, "notes.md"), docs);
+      await git(docs, "add", "notes.md");
+      await git(docs, "commit", "-m", "docs files");
+
+      let { project } = await client.createProject({ workspaces: [app, docs] });
+      const { id, workDir } = project;
+      const appKey = project.workspaces[0]?.key;
+      const docsKey = project.workspaces[1]?.key;
+      assert.ok(appKey && docsKey);
+      await git(workDir, "init");
+      await writeFile(join(workDir, "gone.md"), "work gone");
+      await git(workDir, "add", "gone.md");
+      await git(workDir, "commit", "-m", "work files");
+      await unlink(join(workDir, "gone.md"));
+      await writeFile(join(workDir, "unprinted.md"), "work unprinted");
+
       await client.sendRouterMessage(id, { text: "Show the change" });
       await waitFor(
         async () => (await client.getProjectState(id)).router.activity === "idle",
@@ -60,35 +71,78 @@ test("a deleted file's diff resolves only in the workspace bound to the reply", 
       );
       assert.ok(reply);
       const origin = { entryId: reply.id };
-      const ref = { path: `app/${path}`, origin };
-      await assert.rejects(client.resolveProjectFile(id, { path: "gone.md", origin, diff: true }), {
-        status: 404,
+      const appDiff = { workspace: appKey, path: "gone.md", diff: true };
+      const found = await client.resolveProjectFile(id, appDiff);
+      assert.ok("file" in found && found.file.workspace === appKey);
+      await assert.rejects(
+        client.resolveProjectFile(id, { workspace: docsKey, path: "gone.md", diff: true }),
+        apiError(404, "file_not_found"),
+      );
+      const workDiff = await client.resolveProjectFile(id, {
+        path: "gone.md",
+        origin,
+        diff: true,
       });
-      await client.resolveProjectFile(id, ref);
-      await unlink(join(app, path));
-      const { project: reordered } = await client.updateProject(id, {
-        workspaces: { revision: workspaceRevision, roots: [docsRoot, appRoot] },
+      assert.ok("file" in workDiff && workDiff.file.workspace === "work");
+      const unprinted = await client.resolveProjectFile(id, {
+        path: "unprinted.md",
+        origin,
       });
-      const diff = { ...ref, diff: true };
-      const found = await client.resolveProjectFile(id, diff);
-      assert.ok("file" in found);
-      assert.equal(found.file.workspace, appRoot.key);
-      await assert.rejects(client.resolveProjectFile(id, ref), { status: 404 });
-      const deleted = { ...diff, path: "app/gone.md" };
-      const previous = await client.resolveProjectFile(id, deleted);
-      assert.ok("file" in previous);
-      assert.equal(previous.file.workspace, appRoot.key);
-      await client.updateProject(id, {
-        workspaces: { revision: reordered.workspaceRevision, roots: [docsRoot] },
+      assert.ok("file" in unprinted && unprinted.file.workspace === "work");
+      await assert.rejects(
+        client.resolveProjectFile(id, { path: "gone.md", origin }),
+        apiError(404, "file_not_found"),
+      );
+      await assert.rejects(
+        client.resolveProjectFile(id, { path: "gone.md", diff: true }),
+        apiError(400),
+      );
+
+      const [appRoot, docsRoot] = project.workspaces;
+      assert.ok(appRoot && docsRoot);
+      ({ project } = await client.updateProject(id, {
+        workspaces: {
+          revision: project.workspaceRevision,
+          roots: [docsRoot, appRoot].map(({ key, path }) => ({ key, path })),
+        },
+      }));
+      const reorderedApp = await client.resolveProjectFile(id, appDiff);
+      assert.ok("file" in reorderedApp && reorderedApp.file.workspace === appKey);
+
+      ({ project } = await client.updateProject(id, {
+        workspaces: {
+          revision: project.workspaceRevision,
+          roots: [{ key: docsRoot.key, path: docsRoot.path }],
+        },
+      }));
+      await assert.rejects(
+        client.resolveProjectFile(id, { ...appDiff, origin }),
+        apiError(404, "workspace_not_found"),
+      );
+      ({ project } = await client.updateProject(id, {
+        workspaces: {
+          revision: project.workspaceRevision,
+          roots: [{ key: docsRoot.key, path: docsRoot.path }, { path: app }],
+        },
+      }));
+      const replacement = project.workspaces[1];
+      assert.ok(replacement && replacement.key !== appKey);
+      await assert.rejects(client.resolveProjectFile(id, appDiff), apiError(404));
+      const movedDiff = await client.resolveProjectFile(id, {
+        workspace: replacement.key,
+        path: "gone.md",
+        diff: true,
       });
-      await assert.rejects(client.resolveProjectFile(id, diff), { status: 404 });
-      await assert.rejects(client.resolveProjectFile(id, deleted), { status: 404 });
+      assert.ok("file" in movedDiff && movedDiff.file.workspace === replacement.key);
+      const stillWork = await client.resolveProjectFile(id, {
+        path: "gone.md",
+        origin,
+        diff: true,
+      });
+      assert.ok("file" in stillWork && stillWork.file.workspace === "work");
     },
     {
-      responseFactory: () =>
-        fauxAssistantMessage(
-          "[notes](eevee:file/app/notes.md?diff) [gone](eevee:file/app/gone.md?diff) [ambiguous](eevee:file/gone.md?diff)",
-        ),
+      responseFactory: () => fauxAssistantMessage("[gone](gone.md?diff)"),
     },
   );
 });

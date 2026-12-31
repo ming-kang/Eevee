@@ -123,7 +123,7 @@ export function wrapUniversalRead(deps: ReadDeps) {
       "Read an exact Router message (eevee:m-3) or original input (eevee:input/<requestId>).",
     openAsset &&
       "Preview text or images from an imported file by its read-only reference (eevee:a-1).",
-    "Workspace links (eevee:file/src/main.ts#L2-L5) select lines unless offset or limit is supplied, which pages the whole file instead.",
+    "Workspace links (eevee:ws-2/src/main.ts#L2-L5) select lines unless offset or limit is supplied, which pages the whole file instead.",
   ]
     .filter(Boolean)
     .join(" ");
@@ -183,9 +183,9 @@ async function executeUniversalRead(
   }
   const ref = parseReadRef(args.path);
   if (!ref) throw new Error(`Invalid Eevee link: ${args.path}.`);
+  await checkProjectScope(ref.projectId, api, context);
   if (ref.kind === "file") {
-    const { nativePath: path, base } = await locateToolPath(config, ref, "read");
-    if (!ref.workspace) api.diagnostic({ severity: "info", message: `Workspace file: ${base}` });
+    const { nativePath: path } = await locateToolPath(config, ref, "read");
     const input =
       ref.start !== undefined && args.offset === undefined && args.limit === undefined
         ? { path, offset: ref.start, limit: (ref.end ?? ref.start) - ref.start + 1 }
@@ -193,7 +193,6 @@ async function executeUniversalRead(
     const env = api.env && exactFileEnv(api.env, path);
     return files.execute(input, { ...api, env }, context);
   }
-  await checkProjectScope(ref.projectId, api, context);
   if (ref.kind === "asset") {
     const { asset, opened } = await openToolAsset(openAsset, "read", ref, api, context);
     if (opened.kind === "binary") {

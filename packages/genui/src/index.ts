@@ -25,7 +25,7 @@ export {
 export { svgBox } from "./geometry.ts";
 export { GUIDE } from "./guide-text.ts";
 export { movePoint, stepPoint } from "./handle.ts";
-export { fileLinks, IMAGE_TYPES, imageProblem } from "./image-ref.ts";
+export { fileLinks, IMAGE_TYPES, imageProblem, linkProblem } from "./image-ref.ts";
 export { LIMITS } from "./limits.ts";
 export { controlValues, genuiMarkdown, viewElements, viewMarkdown } from "./markdown.ts";
 export {

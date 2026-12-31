@@ -16,8 +16,8 @@ import {
   waitFor,
 } from "./project-fixture.ts";
 
-const base = "eevee:file/?workspace=ws-2";
-const path = "eevee:file/note.txt?workspace=ws-2";
+const base = "eevee:ws-2/";
+const path = "eevee:ws-2/note.txt";
 
 async function setup(t: TestContext) {
   const fixture = await openTestProject({
@@ -60,7 +60,7 @@ test("local_path resolves files and roots without granting write evidence or acc
     return result.path;`;
   assert.ok((await run("codemode", { code })).includes("材料 B"));
   await run("write", { path, content: "unsafe" }, true);
-  for (const target of [`${path}#L1`, `${path}&diff`, "eevee:t-1", "note.txt"]) {
+  for (const target of [`${path}#L1`, `${path}?diff`, "eevee:t-1", "note.txt"]) {
     await run("local_path", { path: target }, true);
   }
   config.update((current) => ({ ...current, toolPolicy: { router: { local_path: false } } }));
@@ -158,15 +158,19 @@ test("a Worker can discover a root and read a range in Code Mode before writing 
   assert.equal(await readFile(join(dir, "note.txt"), "utf8"), "first");
 });
 
-test("workspace mutation rejects ambiguous, read-only and view references; creation requires a key", async (t) => {
-  const { run, dir } = await setup(t);
-  const ambiguous = await run("read", { path: "eevee:file/note.txt" }, true);
-  for (const key of ["ws-1", "ws-2"])
-    assert.ok(ambiguous.includes(`eevee:file/note.txt?workspace=${key}`));
+test("workspace operations reject foreign, read-only and view references", async (t) => {
+  const { run, dir, file } = await setup(t);
+  const foreign = "eevee:p-0123456789/ws-2/note.txt";
+  for (const name of ["read", "local_path", "ls"]) {
+    assert.match(await run(name, { path: foreign }, true), /another project/);
+  }
+  await run("read", { path });
+  await run("write", { path: foreign, content: "no" }, true);
+  assert.equal(await readFile(file, "utf8"), "second\ntarget");
   for (const path of ["eevee:file/note.txt", "eevee:file/missing.txt", "eevee:t-1", "eevee:a-1"]) {
     await run("write", { path, content: "no" }, true);
   }
-  for (const view of ["#L1", "&diff", "#section"]) {
+  for (const view of ["#L1", "?diff", "#section"]) {
     const result = await run(
       "edit",
       { path: path + view, edits: [{ oldText: "second", newText: "no" }] },
@@ -174,7 +178,7 @@ test("workspace mutation rejects ambiguous, read-only and view references; creat
     );
     assert.ok(result.includes(path));
   }
-  const created = "eevee:file/sub/new.txt?workspace=ws-2";
+  const created = "eevee:ws-2/sub/new.txt";
   await run("write", { path: created, content: "ok" });
   assert.equal(await readFile(join(dir, "材料 B", "sub", "new.txt"), "utf8"), "ok");
 });

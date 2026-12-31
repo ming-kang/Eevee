@@ -13,12 +13,9 @@ import {
   type Workspace,
   workspaceRoot,
 } from "@eevee/protocol";
+import { ProjectIndexDoc } from "../docs.ts";
 import type { ProjectConfig } from "../project-config.ts";
-import {
-  locateWorkspacePath,
-  type WorkspaceLocation,
-  WorkspacePathError,
-} from "../workspace-paths.ts";
+import { locateWorkspacePath, type WorkspaceLocation } from "../workspace-paths.ts";
 import { toolErrorResult } from "./tool-result.ts";
 
 type Config = () => ProjectConfig;
@@ -48,19 +45,7 @@ export async function locateToolPath(config: Config, ref: EeveeFileRef, tool: st
       : tool === "write" && workspace
         ? "create"
         : "existing";
-  const location = await locateWorkspacePath(projectFileRoots(config()), ref, { intent }).catch(
-    (error: unknown) => {
-      if (
-        tool === "write" &&
-        !workspace &&
-        error instanceof WorkspacePathError &&
-        error.code === "file_not_found"
-      ) {
-        throw new Error(`${error.message} To create a file, specify ?workspace=<key>.`);
-      }
-      throw error;
-    },
-  );
+  const location = await locateWorkspacePath(projectFileRoots(config()), ref, { intent });
   const base = formatEeveeRef({ kind: "file", ...location.target });
   if (location.stats?.isDirectory() && (tool === "read" || tool === "edit" || tool === "write")) {
     throw new Error(`Not a file: ${base}. Use ls to list the directory.`);
@@ -103,7 +88,7 @@ function withBase(result: ToolExecutionResult, base: string): ToolExecutionResul
 function wrapPathTool(tool: ToolRegistration, config: Config) {
   const mutation = tool.name === "write" || tool.name === "edit";
   const hint = mutation
-    ? "Use a workspace file link without a view. New workspace links require ?workspace=<key>."
+    ? "Use a workspace file link without a view."
     : "Workspace links return a base for relative results.";
   return wrapTool(tool, (base) => ({
     ...base,
@@ -119,6 +104,11 @@ function wrapPathTool(tool: ToolRegistration, config: Config) {
           `${tool.name} requires a workspace path. Project documents and attachments are read-only.`,
         );
       try {
+        if (
+          ref.projectId &&
+          ref.projectId !== (await api.snapshot(ProjectIndexDoc, context))?.projectId
+        )
+          throw new Error("This link belongs to another project.");
         const location = await locateToolPath(config, ref, tool.name);
         const { nativePath } = location;
         const env =

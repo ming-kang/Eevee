@@ -102,7 +102,7 @@ test("changing workspaces refreshes instructions without moving the Router or ne
     await fixture.project.root.waitForIdle(BACKGROUND_CONTEXT);
     assert.ok(secondSystem.includes("dir2-workspace-instructions-marker"));
     const started = await startTicket(fixture.project, { title: "mover", prompt: "mover-task" });
-    assert.equal(started.worker.cwd, fixture.config.current().workDir);
+    assert.equal(started.worker.cwd, "eevee:work/");
     await waitFor(
       async () =>
         (await workerOf(fixture.project, started.id, started.workerId)).activity === "idle",

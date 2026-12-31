@@ -1,4 +1,4 @@
-import { bareWorkspaceLink, parseEeveeRef } from "@eevee/protocol";
+import { bareEeveeLink, parseEeveeRef } from "@eevee/protocol";
 import { Marked, type MarkedToken, type TokenizerExtension } from "marked";
 
 export type ViewToken =
@@ -28,15 +28,12 @@ const mentions: TokenizerExtension = {
   start: (source) => source.search(/eevee:|@t-\d/),
   tokenizer(source) {
     if (this.lexer.state.inLink || this.lexer.state.inRawBlock) return;
-    const file = source.startsWith("eevee:file/");
-    const raw = file
-      ? bareWorkspaceLink(source)
-      : /^(?:@t-\d+|eevee:(?:p-[a-f\d-]+\/)?(?:t-\d+|(?:w-\d+\/)?m-\d+|w-\d+))(?![\w/-])/.exec(
-          source,
-        )?.[0];
+    const raw = source.startsWith("eevee:")
+      ? bareEeveeLink(source)
+      : /^@t-\d+(?![\w/-])/.exec(source)?.[0];
     if (!raw) return;
     const href = raw.startsWith("@") ? `eevee:${raw.slice(1)}` : raw;
-    if (!file && !parseEeveeRef(href)) return;
+    if (!parseEeveeRef(href)) return;
     return { type: "link", raw, text: raw, href, tokens: [{ type: "text", raw, text: raw }] };
   },
 };
@@ -46,7 +43,7 @@ const parser = new Marked({ gfm: true, extensions: [math("inline"), math("block"
 type UserTextPart = { raw: string; href?: string };
 
 export function userFileLinks(text: string): UserTextPart[] {
-  if (!text.includes("eevee:file/") && !text.includes("](")) return [{ raw: text }];
+  if (!text.includes("eevee:") && !text.includes("](")) return [{ raw: text }];
   try {
     const parts: UserTextPart[] = [];
     let start = 0;

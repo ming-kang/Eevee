@@ -1147,27 +1147,43 @@ test("stopping a streaming reply keeps its partial text as aborted and refuses a
   );
 });
 
-test("file origins are exact, project-scoped queries and keys need no source lookup", async () => {
+test("explicit workspace keys skip origin lookup while missing keys never guess", async () => {
   await withTestEngine(async ({ client, dir, url }) => {
     const { project } = await client.createProject({ workspaces: [dir] });
     const {
       id,
+      workDir,
       workspaces: [root],
     } = project;
     assert.ok(root);
-    await writeFile(join(dir, "exact.txt"), "exact");
+    await writeFile(join(dir, "exact.txt"), "external exact");
+    await writeFile(join(workDir, "exact.txt"), "work exact");
     const ref = { workspace: root.key, path: "exact.txt" };
     const result = await client.resolveProjectFile(id, { ...ref, origin: { entryId: 9999 } });
     assert.ok("file" in result && result.file.workspace === root.key);
+    const workFile = await client.resolveProjectFile(id, {
+      workspace: "work",
+      path: "exact.txt",
+    });
+    assert.ok("file" in workFile && workFile.file.workspace === "work");
     assert.deepEqual(await client.resolveProjectFile(id, { workspace: root.key, path: "" }), {
       directory: { workspace: root.key, path: "" },
     });
     await assert.rejects(
+      client.resolveProjectFile(id, { path: ref.path }),
+      apiError(400, "invalid_request"),
+    );
+    await assert.rejects(
       client.resolveProjectFile(id, { path: ref.path, origin: { entryId: 9999 } }),
-      apiError(404),
+      apiError(404, "file_not_found"),
+    );
+    await assert.rejects(
+      client.resolveProjectFile(id, { workspace: "ws-999", path: ref.path }),
+      apiError(404, "workspace_not_found"),
     );
     for (const query of [
       "path=",
+      "path=exact.txt",
       "path=x&path=x",
       "path=x&workspace=0",
       "path=x&origin=bad",
@@ -1178,29 +1194,21 @@ test("file origins are exact, project-scoped queries and keys need no source loo
     ]) {
       const response = await fetch(`${url}${API_PREFIX}/projects/${id}/files/resolve?${query}`);
       assert.equal(response.status, 400, query);
+      await response.body?.cancel();
     }
   });
 });
 
-test("every image in a stopped reply still opens the file it showed after workspaces are reordered", async () => {
-  const shown = ["page", "inline", "wrapped", "shot"];
-  const unbound = ["notes", "code", "linked"];
+test("origin images resolve in work across streaming, stop and root changes while keys never redirect", async () => {
+  const paths = ["page.png", "inline.png", "shot.png", "unprinted.png"];
   const faux = fauxProvider({ models: [{ id: MODEL_ID }], tokensPerSecond: 400 });
   const reply = [
-    "![Page](eevee:file/page.png)",
+    "![Page](page.png)",
     "",
-    "See ![Inline](eevee:file/inline.png) and [notes](eevee:file/notes.png).",
-    "",
-    "[![Linked](eevee:file/wrapped.png)](https://example.com)",
-    "",
-    "`![Code](eevee:file/code.png)`",
+    "See ![Inline](inline.png) and [notes](notes.png).",
     "",
     "```genui",
-    'const note = "<Image"',
-    '<Link href="eevee:file/linked.png">Link</Link>',
-    "```",
-    "```genui",
-    '< Image src="eevee:file/shot.png" alt="Shot" />',
+    '<Image src="eevee:work/shot.png" alt="Shot" />',
     ..."<Text>streamed</Text>\n".repeat(400).split("\n"),
     "```",
   ].join("\n");
@@ -1210,18 +1218,43 @@ test("every image in a stopped reply still opens the file it showed after worksp
       const docs = join(dir, "docs");
       await mkdir(app);
       await mkdir(docs);
-      for (const name of [...shown, ...unbound]) await writeFile(join(app, `${name}.png`), "app");
-      const { project } = await client.createProject({ workspaces: [app, docs] });
-      const { id } = project;
-      const [appRoot, docsRoot] = project.workspaces;
+      await writeFile(join(app, "page.png"), "app-page");
+      await writeFile(join(docs, "page.png"), "docs-page");
+      let current = await client.createProject({ workspaces: [app, docs] }).then((r) => r.project);
+      const { id, workDir } = current;
+      for (const name of ["page", "inline", "notes", "shot", "unprinted"]) {
+        await writeFile(join(workDir, `${name}.png`), `work-${name}`);
+      }
+      const [appRoot, docsRoot] = current.workspaces;
       assert.ok(appRoot && docsRoot);
-      let revision = project.workspaceRevision;
-      const reorder = async (...items: Workspace[]) => {
-        const { project: updated } = await client.updateProject(id, {
-          workspaces: { revision, roots: items.map(({ key, path }) => ({ key, path })) },
-        });
-        revision = updated.workspaceRevision;
+      const update = async (roots: { key?: Workspace["key"]; path: string }[]) => {
+        current = (
+          await client.updateProject(id, {
+            workspaces: {
+              revision: current.workspaceRevision,
+              roots: roots.map(({ key, path }) => (key ? { key, path } : { path })),
+            },
+          })
+        ).project;
       };
+      const rawText = async (workspace: string, path: string) => {
+        const response = await fetch(
+          `${url}${API_PREFIX}/projects/${id}/files/raw?workspace=${encodeURIComponent(workspace)}&relPath=${encodeURIComponent(path)}`,
+        );
+        assert.equal(response.status, 200);
+        return response.text();
+      };
+      const expectedWork = (path: string) => ["work", path, `work-${path.slice(0, -4)}`];
+      const readOrigin = async (
+        origin: Parameters<typeof client.resolveProjectFile>[1]["origin"],
+        path: string,
+      ) => {
+        const found = await client.resolveProjectFile(id, { path, origin });
+        assert.ok("file" in found);
+        const { workspace, path: relPath } = found.file;
+        return [workspace, relPath, await rawText(workspace, relPath)];
+      };
+
       using lease = await engine.acquireProject(id);
       const { harness, root } = lease.handle;
       await client.sendRouterMessage(id, { text: "Show the page" });
@@ -1231,26 +1264,19 @@ test("every image in a stopped reply still opens the file it showed after worksp
       }, "the image streamed");
       const live = await harness.snapshot(LiveDoc, root.id, BACKGROUND_CONTEXT);
       assert.ok(live?.run && live.generation);
-      const origin = {
+      const liveOrigin = {
         conversationId: root.id,
         taskId: live.run.taskId,
         attempt: live.generation.attempt,
       };
-      const query = { path: "page.png", origin };
-      await reorder(docsRoot, appRoot);
-      for (const name of shown) {
-        const page = await client.resolveProjectFile(id, { ...query, path: `${name}.png` });
-        assert.ok("file" in page);
-        assert.equal(page.file.workspace, appRoot.key);
+      await update([docsRoot, appRoot]);
+      for (const path of paths) {
+        assert.deepEqual(await readOrigin(liveOrigin, path), expectedWork(path), path);
       }
-      for (const name of shown) await writeFile(join(docs, `${name}.png`), "docs");
+      assert.equal(await rawText(appRoot.key, "page.png"), "app-page");
       await assert.rejects(
-        client.resolveProjectFile(id, { path: query.path }),
+        client.resolveProjectFile(id, { path: "page.png" }),
         apiError(400, "invalid_request"),
-      );
-      await assert.rejects(
-        client.resolveProjectFile(id, { ...query, origin: { ...origin, attempt: 99 } }),
-        apiError(404),
       );
       await client.stopRouter(id);
       await root.waitForIdle(BACKGROUND_CONTEXT);
@@ -1260,34 +1286,43 @@ test("every image in a stopped reply still opens the file it showed after worksp
         model?.some(({ role, stopReason }) => role === "assistant" && stopReason === "aborted"),
       );
       assert.ok(stopped);
-      const read = async (path: string) => {
-        const found = await client.resolveProjectFile(id, {
-          path,
-          origin: { entryId: stopped.id },
-        });
-        assert.ok("file" in found);
-        const { workspace, path: relPath } = found.file;
-        const response = await fetch(
-          `${url}${API_PREFIX}/projects/${id}/files/raw?workspace=${workspace}&relPath=${encodeURIComponent(relPath)}`,
-        );
-        return [workspace, response.headers.get("content-type"), await response.text()];
-      };
-      const fromApp = [appRoot.key, "image/png", "app"];
-      for (const workspaces of [
+      const origin = { entryId: stopped.id };
+      for (const items of [
         [appRoot, docsRoot],
         [docsRoot, appRoot],
       ]) {
-        await reorder(...workspaces);
-        for (const name of shown) assert.deepEqual(await read(`${name}.png`), fromApp, name);
-        for (const name of unbound) await assert.rejects(read(`${name}.png`), apiError(404), name);
+        await update(items.map(({ key, path }) => ({ key, path })));
+        for (const path of paths) {
+          assert.deepEqual(await readOrigin(origin, path), expectedWork(path), path);
+        }
       }
-      await reorder(docsRoot);
-      await assert.rejects(client.resolveProjectFile(id, query), apiError(404));
-      for (const name of shown) await assert.rejects(read(`${name}.png`), apiError(404), name);
-      await client.updateProject(id, {
-        workspaces: { revision, roots: [{ path: app }, { key: docsRoot.key, path: docs }] },
+      const explicitApp = await client.resolveProjectFile(id, {
+        workspace: appRoot.key,
+        path: "page.png",
       });
-      for (const name of shown) await assert.rejects(read(`${name}.png`), apiError(404), name);
+      assert.ok("file" in explicitApp && explicitApp.file.workspace === appRoot.key);
+
+      await update([{ key: docsRoot.key, path: docs }]);
+      await assert.rejects(
+        client.resolveProjectFile(id, { workspace: appRoot.key, path: "page.png" }),
+        apiError(404, "workspace_not_found"),
+      );
+      assert.deepEqual(await readOrigin(origin, "page.png"), expectedWork("page.png"));
+
+      await update([{ key: docsRoot.key, path: docs }, { path: app }]);
+      const replacement = current.workspaces.at(-1);
+      assert.ok(replacement && replacement.key !== appRoot.key);
+      await assert.rejects(
+        client.resolveProjectFile(id, { workspace: appRoot.key, path: "page.png" }),
+        apiError(404, "workspace_not_found"),
+      );
+      const replacedFile = await client.resolveProjectFile(id, {
+        workspace: replacement.key,
+        path: "page.png",
+      });
+      assert.ok("file" in replacedFile && replacedFile.file.workspace === replacement.key);
+      assert.equal(await rawText(replacedFile.file.workspace, replacedFile.file.path), "app-page");
+      assert.deepEqual(await readOrigin(origin, "page.png"), expectedWork("page.png"));
     },
     { faux, responseFactory: () => fauxAssistantMessage(reply) },
   );

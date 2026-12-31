@@ -1,8 +1,8 @@
 <Grid cols={2}>
   <Figure caption="修复前：操作区被遮挡。">
-    <Image src="eevee:file/shots/before.png" alt="提交按钮下半部分不可见" />
+    <Image src="eevee:work/shots/before.png" alt="提交按钮下半部分不可见" />
   </Figure>
   <Figure caption="修复后：操作区完整可见。">
-    <Image src="eevee:file/shots/after.png" alt="提交按钮位于导航栏上方" />
+    <Image src="eevee:p-7k3m9x2d6r/work/shots/after.png" alt="提交按钮位于导航栏上方" />
   </Figure>
 </Grid>

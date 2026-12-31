@@ -7,6 +7,7 @@ import type { McpToolSource } from "./mcp-source.ts";
 import type { ProjectConfig } from "./project-config.ts";
 import { roleCompaction } from "./role-config.ts";
 import { buildRoleAgent, roleTools } from "./roles.ts";
+import { PROJECT_BASE } from "./router-files.ts";
 import { resolveWorkerProfile } from "./worker-profile.ts";
 
 export type AssertReadyFn = (
@@ -68,7 +69,7 @@ export class WorkerLauncher {
       toolPolicy: config.toolPolicy,
     });
     return {
-      cwd,
+      cwd: PROJECT_BASE,
       profileId,
       model,
       agent: buildRoleAgent(tools, {

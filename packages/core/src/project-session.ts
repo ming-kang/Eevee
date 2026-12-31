@@ -13,6 +13,7 @@ import {
   WorkerRunDoc,
 } from "./docs.ts";
 import { ProjectError } from "./errors.ts";
+import { directoryRef } from "./router-files.ts";
 import { indexedTicketIds } from "./ticket-store.ts";
 import { workerConversationId } from "./ticket-workers.ts";
 
@@ -173,7 +174,7 @@ function checkWorkerRun(value: unknown, workerId: WorkerId, ticketId: TicketId):
   const missing: string[] = [];
   if (worker.id !== workerId) missing.push("id mismatch");
   if (typeof worker.title !== "string") missing.push("title");
-  if (typeof worker.cwd !== "string") missing.push("cwd");
+  if (typeof worker.cwd !== "string" || !directoryRef(worker.cwd)) missing.push("cwd");
   if (!isFiniteNumber(worker.startedAt)) missing.push("startedAt");
   if (!isFiniteNumber(worker.updatedAt)) missing.push("updatedAt");
   if (worker.closedAt !== undefined && !isFiniteNumber(worker.closedAt)) missing.push("closedAt");

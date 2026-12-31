@@ -4,7 +4,7 @@ import { compile, type Static } from "@earendil-works/pi-schema";
 import {
   AssetId,
   BackgroundTaskId,
-  bareWorkspaceLink,
+  bareEeveeLink,
   formatEeveeRef,
   MAX_SERIAL,
   ProjectId,
@@ -217,6 +217,8 @@ test("plain Markdown links are workspace files, with or without a line", () => {
     "//example.org/a",
     "./",
     "../outside.md",
+    "a.md?workspace=ws-2",
+    "a.md#L8-L3",
     "https://example.org/a.md",
     "mailto:a@example.org",
     "tel:123",
@@ -250,35 +252,57 @@ test("links inside a document resolve from its directory and stay in the workspa
   }
 });
 
-test("a file link can name only one stable root, not a slot or display name", () => {
+test("explicit file addresses identify one project root and never lose a selector", () => {
   for (const suffix of [
-    "",
-    "?workspace=docs",
-    "?workspace=0",
-    "?workspace=C%3A%5Capp",
-    "?workspace=ws-2#L3",
-    "a?workspace=ws-1&workspace=ws-2",
-    "a?workspace=ws-1&workspace=ws-1",
-    "a?diff&diff",
-    "a?workspace=1",
-    "a?workspace=docs",
-    "a?workspace=ws-2&workspace=1",
-    "a?workspace=/app",
-    "a?diff=true",
-    "a?diff=1",
-    "a?workspace=ws-2?diff",
-    "a?workspace=ws-2#L1-L0",
-    "a/%2e%2e/b",
-    "a/b%2Fc",
-    "a/b%5Cc",
-    "a/%00",
-    "x/C%3A/file",
-  ])
-    assert.equal(parseEeveeRef(`eevee:file/${suffix}`), undefined, suffix);
+    "file/readme.md",
+    "file/readme.md?workspace=ws-1",
+    "work",
+    "ws-2",
+    "ws-02/a",
+    "docs/a",
+    "work/a#one#two",
+    "work/a#one?diff",
+    "work//a",
+    "work/./a",
+    "work/a//b",
+    "work/?diff",
+    "work/#L1",
+    "ws-1/a?workspace=ws-2",
+    "ws-1/a?diff&diff",
+    "ws-1/a?diff=true",
+    "ws-1/a?diff=1",
+    "ws-1/a#L1-L0",
+    "ws-1/a#L4-L2",
+    "work/../b",
+    "work/a/%2e%2e/b",
+    "work/a/b%2Fc",
+    "work/a/b%5Cc",
+    "work/a/%00",
+    "work/x/C%3A/file",
+  ]) {
+    for (const scope of ["", `${project}/`])
+      assert.equal(parseEeveeRef(`eevee:${scope}${suffix}`), undefined, suffix);
+  }
+  assert.equal(formatEeveeRef({ kind: "file", workspace: "ws-2", path: "" }), "eevee:ws-2/");
+  assert.deepEqual(parseEeveeRef(`eevee:${project}/work/`), {
+    kind: "file",
+    projectId: project,
+    workspace: "work",
+    path: "",
+  });
   assert.equal(
-    formatEeveeRef({ kind: "file", workspace: "ws-2", path: "" }),
-    "eevee:file/?workspace=ws-2",
+    formatEeveeRef({
+      kind: "file",
+      projectId: project,
+      workspace: "ws-2",
+      path: "src/图表 #%.ts",
+      start: 18,
+      end: 24,
+      diff: true,
+    }),
+    `eevee:${project}/ws-2/src/%E5%9B%BE%E8%A1%A8%20%23%25.ts?diff#L18-L24`,
   );
+  assert.throws(() => formatEeveeRef({ kind: "file", projectId: project, path: "x" }));
 });
 
 test("bare file references preserve the workspace and Markdown punctuation", () => {
@@ -287,15 +311,15 @@ test("bare file references preserve the workspace and Markdown punctuation", () 
     { kind: "file", path: "d'ir/a'b.ts", workspace: "ws-2" },
     { kind: "file", path: "docs/foo", workspace: "ws-2", heading: "'See (a)'!" },
     { kind: "file", path: "docs/foo", workspace: "ws-2", heading: "L2." },
-    { kind: "file", path: "docs/a!" },
-    { kind: "file", path: "docs/a..." },
+    { kind: "file", workspace: "work", path: "docs/a!" },
+    { kind: "file", workspace: "work", projectId: project, path: "docs/a..." },
   ] as const) {
     const uri = formatEeveeRef(ref);
-    const bare = bareWorkspaceLink(`${uri}.,! next`);
+    const bare = bareEeveeLink(`${uri}.,! next`);
     assert.equal(bare, uri);
     assert.deepEqual(parseEeveeRef(bare), ref);
   }
-  assert.equal(formatEeveeRef({ kind: "file", path: "lib/a.b.ts" }), "eevee:file/lib/a.b.ts");
+  assert.equal(formatEeveeRef({ kind: "file", path: "lib/a.b.ts" }), "lib/a.b.ts");
 });
 
 test("file references survive formatting", () => {
@@ -305,7 +329,8 @@ test("file references survive formatting", () => {
     { kind: "file", path: "文 件#%2F?.ts", workspace: "ws-2" },
     { kind: "file", path: "docs/a.md", heading: "安装 setup" },
     { kind: "file", path: "README.md", start: 7 },
-    { kind: "file", path: "图表.png" },
+    { kind: "file", workspace: "work", path: "图表.png" },
+    { kind: "file", projectId: project, workspace: "ws-3", path: "doc.md", heading: "A #标题" },
   ] as const) {
     assert.deepEqual(parseEeveeRef(formatEeveeRef(ref)), ref);
   }

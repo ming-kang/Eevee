@@ -171,8 +171,8 @@ test("parseReadRef only unwraps Ticket query URIs and never alters file or Worke
     ticketId: "t-12",
   });
   for (const uri of [
-    "eevee:file/src/a.ts?workspace=ws-1",
-    "eevee:file/src/a.ts?diff",
+    "eevee:ws-1/src/a.ts",
+    "eevee:work/src/a.ts?diff",
     "eevee:w-3?offset=2",
     "eevee:t-12",
   ]) {

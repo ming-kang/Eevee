@@ -28,7 +28,6 @@ import { createWorkerExtension } from "./extensions/worker.ts";
 import type { RouterHistoryAccess } from "./history/records.ts";
 import type { OpenProjectDeps } from "./project.ts";
 import type { ProjectConfig } from "./project-config.ts";
-import type { ProjectFiles } from "./router-files.ts";
 import { deliverTaskCompletionInTx } from "./task-events.ts";
 import type { WorkerCleanupTask } from "./worker-cleanup.ts";
 
@@ -73,8 +72,6 @@ type ProjectExtensionsOptions = {
   readonly routerHistory?: RouterHistoryAccess;
   readonly openAsset?: OpenProjectDeps["openAsset"];
   readonly onFileWritten?: (path: string) => void;
-  readonly prepareFiles?: ProjectFiles["prepare"];
-  readonly onRequest?: RouterTicketDeps["onRequest"];
   readonly config: () => ProjectConfig;
   readonly work: Pick<RouterTicketDeps, "mutate" | "closeWorker" | "send">;
   readonly contextDirs: OpenProjectDeps["contextDirs"];
@@ -101,7 +98,6 @@ export function installProjectExtensions(options: ProjectExtensionsOptions): voi
   );
   const shared = {
     config,
-    onRequest: options.onRequest,
     getIndex: options.routerHistory,
     openAsset: options.openAsset,
   };
@@ -145,7 +141,7 @@ export function installProjectExtensions(options: ProjectExtensionsOptions): voi
       },
       options.workerCleanupTask ? [options.workerCleanupTask] : [],
     ),
-    createWorkerExtension({ ...shared, prepareFiles: options.prepareFiles }),
+    createWorkerExtension(shared),
     ...(options.extensions ?? []),
     createFitImagesExtension(processor),
   ];

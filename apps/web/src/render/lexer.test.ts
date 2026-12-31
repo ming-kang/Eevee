@@ -41,13 +41,13 @@ test("math tokens keep TeX intact, excluding escaped dollars, prices and literal
 
 test("bare Eevee references become explicit links without splitting a worker message or nesting anchors", () => {
   const [p] = lexMarkdown(
-    "@t-2 eevee:w-19/m-14 eevee:t-2foo `eevee:t-6` [eevee:t-14](eevee:t-42) eevee:w-19/m-1/bad",
+    "@t-2 eevee:w-19/m-14 eevee:t-2foo `eevee:t-6` [eevee:t-14](eevee:t-42) eevee:w-19/m-1/bad eevee:a-7 eevee:work/a.md",
   );
   assert.ok(p?.type === "paragraph");
   const links = p.tokens.flatMap((t) => (t.type === "link" ? [t] : []));
   assert.deepEqual(
     links.map((t) => t.href),
-    ["eevee:t-2", "eevee:w-19/m-14", "eevee:t-42"],
+    ["eevee:t-2", "eevee:w-19/m-14", "eevee:t-42", "eevee:a-7", "eevee:work/a.md"],
   );
   assert.deepEqual(
     links.at(-1)?.tokens?.map((t) => t.type),
@@ -55,26 +55,26 @@ test("bare Eevee references become explicit links without splitting a worker mes
   );
 });
 
-test("bare file links keep line ranges and do not absorb adjacent punctuation", () => {
+test("bare explicit root links keep line ranges and do not absorb adjacent punctuation", () => {
   const [paragraph] = lexMarkdown(
-    "文件 eevee:file/src/a.ts?workspace=ws-1#L2-L7，或 eevee:file/docs/README.md.",
+    "文件 eevee:ws-1/src/a.ts?diff#L2-L7，或 eevee:work/docs/README.md. 旧 eevee:file/docs/README.md",
   );
   assert.ok(paragraph?.type === "paragraph");
   assert.deepEqual(
     paragraph.tokens.flatMap((token) => (token.type === "link" ? [token.href] : [])),
-    ["eevee:file/src/a.ts?workspace=ws-1#L2-L7", "eevee:file/docs/README.md"],
+    ["eevee:ws-1/src/a.ts?diff#L2-L7", "eevee:work/docs/README.md"],
   );
 });
 
 test("user text remains byte-for-byte plain except for clickable workspace file destinations", () => {
   const text =
-    "**你好**\r\n\teevee:file/文%20件?workspace=ws-2， [原文](docs/a.md#L2)\n" +
-    "![图](eevee:file/img.png) `eevee:file/no` eevee:t-1 https://example.org";
+    "**你好**\r\n\teevee:ws-2/文%20件， [原文](docs/a.md#L2)\n" +
+    "![图](eevee:work/img.png) `eevee:work/no` eevee:t-1 eevee:file/old.md https://example.org";
   const parts = userFileLinks(text);
   assert.equal(parts.map((part) => part.raw).join(""), text);
   assert.deepEqual(
     parts.flatMap((part) => part.href ?? []),
-    ["eevee:file/文%20件?workspace=ws-2", "docs/a.md#L2"],
+    ["eevee:ws-2/文%20件", "docs/a.md#L2"],
   );
 });
 

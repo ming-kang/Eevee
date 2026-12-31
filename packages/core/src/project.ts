@@ -53,7 +53,7 @@ import {
   type CreateRouterQuestionInput,
   createRouterQuestion,
 } from "./question-ops.ts";
-import type { FileQuery } from "./router-files.ts";
+import { fileTarget } from "./router-files.ts";
 import { retryRouter } from "./router-retry.ts";
 import {
   dismissRouterReturn,
@@ -104,7 +104,6 @@ export type OpenProjectDeps = {
   readonly settings?: HarnessSettings;
   readonly extensions?: readonly Extension[];
   readonly imageProcessor?: ImageProcessor;
-  readonly isDeletedWorkspaceFile?: (root: string, path: string) => Promise<boolean>;
   readonly onFileWritten?: (path: string) => void;
   readonly onReport?: (report: Report) => void;
   readonly onError?: (error: unknown) => void;
@@ -234,7 +233,8 @@ function projectOperations(
   };
 
   return {
-    fileTarget: (origin: LinkOrigin, ref: FileQuery) => runtime.fileTarget(origin, ref),
+    fileTarget: (origin: LinkOrigin, ref: { path: string }) =>
+      harness.commit((tx) => fileTarget(tx, origin, ref.path), context),
     agents: agentOperations(harness, root, storage, context),
     router,
     tickets,

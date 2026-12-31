@@ -154,7 +154,7 @@ test("disabled tools leave no invocation hints while file links still work", asy
   assert.equal(sections.get("model-profiles"), undefined);
   assert.equal(sections.get("codemode"), undefined);
   assert.equal(sections.get("guides"), undefined);
-  assert.match(sections.get("references") ?? "", /eevee:file\//);
+  assert.match(sections.get("references") ?? "", /eevee:ws-1\//);
   const visible = [...sections.values(), ...tools.values()].join("\n");
   assert.doesNotMatch(
     visible,
@@ -190,7 +190,7 @@ test("both roles share one live project instruction without changing built-in gu
     assert.equal(sections.get("shared-instructions"), "Shared rule from config.");
     assert.match(sections.get("project") ?? "", /^Project: .+\nProject files: .+\nWorkspaces:\n- /);
     for (const { key, path } of config.current().workspaces) {
-      assert.ok(sections.get("project")?.includes(`- eevee:file/?workspace=${key}: ${path}`));
+      assert.ok(sections.get("project")?.includes(`- eevee:${key}/: ${path}`));
     }
   }
   for (const sharedInstructions of ["Updated rule.", "  "]) {

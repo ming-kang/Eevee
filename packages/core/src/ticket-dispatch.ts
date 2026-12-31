@@ -21,7 +21,6 @@ import {
 } from "./docs.ts";
 import { ProjectError } from "./errors.ts";
 import { expectReply } from "./reply-batches.ts";
-import { type ProjectFiles, saveDispatchTargets } from "./router-files.ts";
 import { ticketTaskCountsInTx } from "./task-events.ts";
 import {
   readStoredTicket,
@@ -128,7 +127,6 @@ export async function sendTicket(
   content: string,
   taskId: number,
   context: Context,
-  files?: ProjectFiles,
 ): Promise<SendTicketResponse> {
   const normalized = parseTarget(target);
   if (typeof content !== "string" || !content.trim())
@@ -154,7 +152,6 @@ export async function sendTicket(
     );
   const plan =
     normalized.kind === "start" ? await launcher.planStart(normalized.profile) : undefined;
-  const targets = await files?.prepare(content);
   const conversation = existing
     ? await harness.conversation(workerConversationId(existing.id), context)
     : undefined;
@@ -162,7 +159,6 @@ export async function sendTicket(
     const replayWorkerId = await receiptWorkerInTx(tx, id, requestId, fingerprint);
     if (replayWorkerId !== undefined) return dispatchResponseInTx(tx, id, replayWorkerId);
 
-    await saveDispatchTargets(tx, requestId, targets);
     const now = Date.now();
     let workerId: WorkerId;
     if (normalized.kind === "start") {

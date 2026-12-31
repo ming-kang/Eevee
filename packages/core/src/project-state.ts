@@ -60,7 +60,6 @@ import {
   loadProjectRows,
   waitingTicketIds,
 } from "./project-history.ts";
-import type { ProjectFiles } from "./router-files.ts";
 import type { TaskCounts } from "./task-events.ts";
 import { queuedWorkerMessage } from "./ticket-messages.ts";
 import { indexedTicketIds, readTicketsById } from "./ticket-store.ts";
@@ -77,7 +76,6 @@ import {
 type TrackerOptions = {
   readonly context?: Context;
   readonly onError?: (error: unknown) => void;
-  readonly files?: ProjectFiles;
   readonly readable?: (reply: string) => string;
 };
 
@@ -326,9 +324,7 @@ export class ProjectStateTracker {
     let taskOwnersChanged = false;
 
     for (const change of publication.changes) {
-      if (change.type === "submission") this.#options.files?.captureSubmission(change.value);
       if (change.type === "entry") {
-        this.#options.files?.capture(change.value);
         if (change.value.conversationId !== ROOT_CONVERSATION_ID) continue;
         const entry = change.value;
         if (RouterDispatchEntry.is(entry)) forceTickets.add(entry.data.ticketId);
@@ -434,9 +430,6 @@ export class ProjectStateTracker {
           TicketId.is(record.id) &&
           typeof record.content === "string"
         ) {
-          const previous = this.#records.get(record.id);
-          if (previous?.revision !== record.revision)
-            this.#options.files?.captureTicket(record, previous);
           this.#records.set(record.id, record);
           removedTickets.delete(record.id);
           dirtyTickets.add(record.id);

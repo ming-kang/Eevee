@@ -17,8 +17,8 @@ test("original input retains stable workspace references without changing the us
     assert.equal(original.text.slice(0, original.bodyEnd), text);
     assert.deepEqual(original.files, files);
     assert.deepEqual(original.text.split("\n").slice(1), [
-      "[file: docs/中文 #1.md · eevee:file/docs/%E4%B8%AD%E6%96%87%20%231.md?workspace=ws-2]",
-      "[file: docs/中文 #1.md · eevee:file/docs/%E4%B8%AD%E6%96%87%20%231.md?workspace=ws-1]",
+      "[file: docs/中文 #1.md · eevee:ws-2/docs/%E4%B8%AD%E6%96%87%20%231.md]",
+      "[file: docs/中文 #1.md · eevee:ws-1/docs/%E4%B8%AD%E6%96%87%20%231.md]",
     ]);
   }
 });

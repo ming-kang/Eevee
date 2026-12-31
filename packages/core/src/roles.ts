@@ -1,10 +1,6 @@
-import type { Context } from "@earendil-works/chord/context";
 import {
   type AgentChange,
-  type ConversationId,
   type Extension,
-  GenerationTask,
-  hook,
   type PromptInput,
   type PromptSection,
   type RegistrySnapshot,
@@ -18,9 +14,7 @@ import {
   type AgentRole,
   DEFAULT_DISABLED_TOOLS,
   formatEeveeRef,
-  projectFileRoots,
   type ToolsSettings,
-  type Workspace,
   type WorkspaceKey,
 } from "@eevee/protocol";
 import { dateSection } from "./date-anchor.ts";
@@ -205,13 +199,7 @@ export function buildRoleAgent(
   };
 }
 
-export type RoleDeps = ReadDeps & {
-  readonly onRequest?: (
-    conversationId: ConversationId,
-    workspaces: readonly Workspace[],
-    context: Context,
-  ) => Promise<void>;
-};
+export type RoleDeps = ReadDeps;
 
 export function rolePromptParts(
   options: RoleDeps & {
@@ -221,27 +209,14 @@ export function rolePromptParts(
 ): {
   readonly sections: PromptSection[];
   readonly wraps: Wrap[];
-  readonly hooks: NonNullable<Extension["hooks"]>;
 } {
   const { config, role } = options;
-  const prompts = new Map<ConversationId, readonly Workspace[]>();
   return {
-    hooks: [
-      hook(GenerationTask, {
-        async beforeRequest(_request, { conversationId }, context) {
-          const workspaces = prompts.get(conversationId);
-          prompts.delete(conversationId);
-          if (workspaces) await options.onRequest?.(conversationId, workspaces, context);
-          return undefined;
-        },
-      }),
-    ],
     sections: [
       dateSection(),
-      section("project", ({ conversationId }) => {
+      section("project", () => {
         const project = config();
         const { workspaces, title, workDir } = project;
-        if (options.onRequest) prompts.set(conversationId, projectFileRoots(project));
         return [
           `Project: ${title}`,
           `Project files: ${formatEeveeRef({ kind: "file", workspace: "work", path: "" })}: ${workDir}`,
@@ -250,7 +225,7 @@ export function rolePromptParts(
             const ref = formatEeveeRef({ kind: "file", workspace: key, path: "" });
             return `- ${ref}: ${path}`;
           }),
-          "Put the file path before ?workspace= when sharing links. Shell commands use local paths.",
+          "Relative links in shared Tickets and Router messages start at eevee:work/. Use local paths in shell commands.",
         ].join("\n");
       }),
       section(`${role}-role`, roles[role].instructions),

@@ -1,8 +1,8 @@
 import type { Stats } from "node:fs";
 import { lstat, realpath, stat } from "node:fs/promises";
-import { basename, dirname, isAbsolute, relative, resolve, sep } from "node:path";
+import { dirname, isAbsolute, relative, resolve, sep } from "node:path";
 import { errorCode } from "@eevee/agent";
-import { formatEeveeRef, type Workspace, type WorkspaceKey, workspaceRoot } from "@eevee/protocol";
+import { type Workspace, type WorkspaceKey, workspaceRoot } from "@eevee/protocol";
 
 export type WorkspaceFileRef = { readonly workspace?: string; readonly path: string };
 export type WorkspacePath = { readonly workspace: WorkspaceKey; readonly path: string };
@@ -16,7 +16,6 @@ export type WorkspaceLocation = {
 type Options = {
   intent?: "existing" | "directory" | "create";
   isDeleted?: (workspace: string, path: string) => Promise<boolean>;
-  snapshot?: readonly Workspace[];
 };
 
 export class WorkspacePathError extends Error {
@@ -25,22 +24,14 @@ export class WorkspacePathError extends Error {
     | "file_not_found"
     | "workspace_unreadable"
     | "path_outside_workspace"
-    | "ambiguous_workspace"
     | "not_a_directory"
     | "not_a_file";
   readonly path: string;
-  readonly candidates: readonly WorkspacePath[];
 
-  constructor(
-    code: WorkspacePathError["code"],
-    path: string,
-    message: string,
-    candidates: readonly WorkspacePath[] = [],
-  ) {
+  constructor(code: WorkspacePathError["code"], path: string, message: string) {
     super(message);
     this.code = code;
     this.path = path;
-    this.candidates = candidates;
   }
 }
 
@@ -130,82 +121,35 @@ export async function resolveWorkspaceMember(
   return { nativePath, exists: true };
 }
 
-function candidates(
-  roots: readonly Workspace[],
+export async function locateWorkspacePath(
+  workspaces: readonly Workspace[],
   { workspace, path }: WorkspaceFileRef,
-  intent: Options["intent"],
-): WorkspacePath[] {
-  if (workspace === undefined && (intent === "create" || !path))
+  options: Options = {},
+): Promise<WorkspaceLocation> {
+  const root = workspace && workspaceRoot(workspaces, workspace);
+  if (!root)
     throw new WorkspacePathError(
       "workspace_not_found",
       path,
-      "Specify ?workspace=<key> to select a workspace root.",
+      workspace
+        ? `Unknown workspace: ${workspace}. Check the project roots.`
+        : "Specify a project root.",
     );
-  if (workspace !== undefined) {
-    const selected = workspaceRoot(roots, workspace);
-    if (!selected)
-      throw new WorkspacePathError(
-        "workspace_not_found",
-        path,
-        `Unknown workspace: ${workspace}. Check the project roots.`,
-      );
-    return [{ workspace: selected.key, path }];
-  }
-  const targets: WorkspacePath[] = [];
-  for (const root of roots) {
-    targets.push({ workspace: root.key, path });
-    const label = `${basename(resolve(root.path))}/`;
-    if (path.startsWith(label))
-      targets.push({ workspace: root.key, path: path.slice(label.length) });
-  }
-  return targets;
-}
-
-export async function locateWorkspacePath(
-  workspaces: readonly Workspace[],
-  ref: WorkspaceFileRef,
-  options: Options = {},
-): Promise<WorkspaceLocation> {
-  let match: WorkspaceLocation | undefined;
-  for (const target of candidates(options.snapshot ?? workspaces, ref, options.intent)) {
-    const root = workspaceRoot(workspaces, target.workspace);
-    if (!root)
-      throw new WorkspacePathError(
-        "workspace_not_found",
-        ref.path,
-        `Workspace ${target.workspace} was removed.`,
-      );
-    const intent = !target.path ? "directory" : options.isDeleted ? "git" : options.intent;
-    const result = await resolveWorkspaceMember(root.path, target.path, intent);
-    if (!result) continue;
-    if (!result.exists && intent === "git" && !(await options.isDeleted?.(root.path, target.path)))
-      continue;
-    const { nativePath } = result;
-    const stats = result.exists
-      ? await stat(nativePath).catch(() => unreadable(target.path))
-      : undefined;
-    if (stats && !stats.isFile() && !stats.isDirectory())
-      throw new WorkspacePathError(
-        "not_a_file",
-        target.path,
-        `Not a regular workspace file: ${target.path}`,
-      );
-    if (!target.path && !stats?.isDirectory()) notDirectory(root.path);
-    if (match) {
-      const choices = [match.target, target];
-      const links = choices.map((choice) => formatEeveeRef({ kind: "file", ...choice }));
-      throw new WorkspacePathError(
-        "ambiguous_workspace",
-        ref.path,
-        `Ambiguous workspace path: ${ref.path}. Specify a workspace key, e.g. ${links.join(" or ")}.`,
-        choices,
-      );
-    }
-    match = { target, binding: root.binding, nativePath, stats };
-  }
-  if (!match) missing(ref.path);
-  if (options.intent === "directory" && !match.stats?.isDirectory()) notDirectory(ref.path);
-  if (options.intent === "create" && match.stats?.isDirectory())
-    throw new WorkspacePathError("not_a_file", ref.path, `Cannot write a directory: ${ref.path}`);
+  const intent = !path ? "directory" : options.isDeleted ? "git" : options.intent;
+  const result = await resolveWorkspaceMember(root.path, path, intent);
+  if (
+    !result ||
+    (!result.exists && intent === "git" && !(await options.isDeleted?.(root.path, path)))
+  )
+    missing(path);
+  const { nativePath } = result;
+  const stats = result.exists ? await stat(nativePath).catch(() => unreadable(path)) : undefined;
+  if (stats && !stats.isFile() && !stats.isDirectory())
+    throw new WorkspacePathError("not_a_file", path, `Not a regular workspace file: ${path}`);
+  if (!path && !stats?.isDirectory()) notDirectory(root.path);
+  const match = { target: { workspace: root.key, path }, binding: root.binding, nativePath, stats };
+  if (options.intent === "directory" && !stats?.isDirectory()) notDirectory(path);
+  if (options.intent === "create" && stats?.isDirectory())
+    throw new WorkspacePathError("not_a_file", path, `Cannot write a directory: ${path}`);
   return match;
 }

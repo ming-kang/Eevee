@@ -20,7 +20,6 @@ import { readableMarkdown } from "@eevee/genui";
 import type {
   Actor,
   BackgroundTaskId,
-  LinkOrigin,
   ProjectId,
   ProjectState,
   SendRouterMessageResponse,
@@ -29,7 +28,6 @@ import type {
   WorkerId,
   WorkerTarget,
 } from "@eevee/protocol";
-import { extractContentText, projectFileRoots } from "@eevee/protocol";
 import { isRetryTaskSleep } from "./agent-state.ts";
 import { createCompactionCheckpoint } from "./compaction-checkpoint.ts";
 import { waitForIdleCompaction } from "./compaction-pressure.ts";
@@ -51,7 +49,6 @@ import {
 import { ProjectStateTracker } from "./project-state.ts";
 import { guardRequestWindow } from "./request-window.ts";
 import { reconcileRoles } from "./role-config.ts";
-import { type FileQuery, ProjectFiles } from "./router-files.ts";
 import { RunScheduler } from "./run-scheduler.ts";
 import { durablePass, type SerialPass } from "./serial-pass.ts";
 import {
@@ -96,7 +93,6 @@ export class ProjectRuntime {
   #root: Conversation | undefined;
   #unbindMcp: (() => void) | undefined;
   #unsubscribeMcp: (() => void) | undefined;
-  #files: ProjectFiles | undefined;
   #events: ProjectStateTracker | undefined;
   #scheduler: RunScheduler | undefined;
   #mentions: TicketMentionIndexSync | undefined;
@@ -191,8 +187,6 @@ export class ProjectRuntime {
         ...(this.#deps.imageProcessor ? { imageProcessor: this.#deps.imageProcessor } : {}),
         routerHistory: this.historyIndex,
         openAsset: this.#deps.openAsset,
-        onRequest: async (id, workspaces, context) => this.#files?.begin(id, workspaces, context),
-        prepareFiles: async (text) => this.#files?.prepare(text),
         workerCleanupTask: this.workerCleanupTask,
       });
       this.#unbindMcp = this.#deps.mcp?.bindRegistry(this.#registry);
@@ -249,16 +243,12 @@ export class ProjectRuntime {
       );
 
       const reportError = this.#deps.onError === undefined ? {} : { onError: this.#deps.onError };
-      const files = new ProjectFiles(harness, () => projectFileRoots(this.#config()), this.#deps);
-      this.#files = files;
       this.#events = await ProjectStateTracker.open(harness, this.projectId, {
-        files,
         readable: this.readable,
         context: this.#livingContext,
         ...reportError,
       });
       this.#scheduler = new RunScheduler(harness, storage, {
-        filesReady: () => files.idle(),
         context: this.#livingContext,
         compaction: this.#deps,
         maxActiveWorkers: () => this.#config().limits.maxActiveWorkers,
@@ -301,7 +291,7 @@ export class ProjectRuntime {
   }
 
   async settled(): Promise<void> {
-    await Promise.all([this.#scheduler?.idle(), this.#files?.idle(), this.#mentions?.idle()]);
+    await Promise.all([this.#scheduler?.idle(), this.#mentions?.idle()]);
   }
 
   get busy(): boolean {
@@ -313,7 +303,7 @@ export class ProjectRuntime {
     if (!harness) return false;
     const context = BACKGROUND_CONTEXT;
     if (harness.wake().active) return true;
-    if (this.#files?.active || this.busy) return true;
+    if (this.busy) return true;
     const [queue, inspection] = await Promise.all([
       harness.snapshot(AgentScheduleDoc, context),
       harness.inspect(context),
@@ -350,10 +340,6 @@ export class ProjectRuntime {
     if (this.#configError !== undefined) throw this.#configError;
   }
 
-  async fileTarget(origin: LinkOrigin, ref: FileQuery) {
-    return this.#files?.target(origin, ref, BACKGROUND_CONTEXT);
-  }
-
   async sendRouterMessage(
     input: RouterInput,
     options: RouterSendOptions = {},
@@ -383,10 +369,7 @@ export class ProjectRuntime {
     const root = this.#requireRoot();
     await waitForIdleCompaction(harness, root, content, this.#livingContext, this.#deps);
     const genui = this.#config().genui !== false;
-    const targets = await this.#files?.prepare(
-      options.original?.text ?? extractContentText(content),
-    );
-    return admitRouterMessage(harness, root, message, { ...options, genui, targets }, context);
+    return admitRouterMessage(harness, root, message, { ...options, genui }, context);
   }
 
   readonly readable = (reply: string): string =>
@@ -394,13 +377,7 @@ export class ProjectRuntime {
 
   async #writeTicket(command: RouterTicketCommand, context: Context) {
     const harness = this.#requireHarness();
-    const { id } = await mutateTicket(
-      harness,
-      { by: "router", command },
-      randomUUID(),
-      context,
-      this.#files,
-    );
+    const { id } = await mutateTicket(harness, { by: "router", command }, randomUUID(), context);
     return readTicket(harness, id, context);
   }
 
@@ -420,7 +397,6 @@ export class ProjectRuntime {
         { by: "router", command },
         String(taskId),
         context,
-        this.#files,
       );
     },
     create: (input: CreateTicketInput, context: Context = BACKGROUND_CONTEXT) =>
@@ -446,17 +422,7 @@ export class ProjectRuntime {
       content: string,
       taskId: number,
       context: Context = BACKGROUND_CONTEXT,
-    ) =>
-      sendTicket(
-        this.#requireHarness(),
-        this.#launcher,
-        id,
-        target,
-        content,
-        taskId,
-        context,
-        this.#files,
-      ),
+    ) => sendTicket(this.#requireHarness(), this.#launcher, id, target, content, taskId, context),
   };
 
   async usageReport() {
@@ -546,7 +512,6 @@ export class ProjectRuntime {
     }
     await this.#usageTracker?.close().catch(() => undefined);
     this.#events?.close();
-    await this.#files?.idle();
     this.#routerIndexObservation?.detach();
     try {
       await harness?.close(BACKGROUND_CONTEXT);

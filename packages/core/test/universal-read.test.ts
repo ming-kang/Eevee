@@ -298,10 +298,10 @@ test("Router and Workers open the same project references without changing immut
     { path: inputUri },
     { path: "eevee:guide/genui" },
     { path: `eevee:${projectId}/${a1.workerId}/m-${m1}` },
-    { path: "eevee:file/only%20here.txt#L2-L3" },
-    { path: "eevee:file/notes.txt?workspace=ws-2" },
-    { path: "eevee:file/notes.txt?workspace=ws-1#L2" },
-    { path: "eevee:file/notes.txt?workspace=ws-1#L2", offset: 3, limit: 1 },
+    { path: "eevee:ws-1/only%20here.txt#L2-L3" },
+    { path: `eevee:${projectId}/ws-2/notes.txt` },
+    { path: "eevee:ws-1/notes.txt#L2" },
+    { path: "eevee:ws-1/notes.txt#L2", offset: 3, limit: 1 },
     { path: "notes.txt", limit: 2 },
   ];
   const router = await runRead(requests);
@@ -353,11 +353,11 @@ test("Router and Workers open the same project references without changing immut
     `eevee:m-${m1}`,
     "eevee:input/missing",
     `eevee:p-0123456789/${a1.id}`,
-    "eevee:file/notes.txt",
+    "eevee:p-0123456789/ws-1/notes.txt",
     "eevee:file/notes.txt?workspace=missing",
-    "eevee:file/only%20here.txt?diff",
-    "eevee:file/only%20here.txt#heading",
-    "eevee:file/../notes.txt",
+    "eevee:ws-1/only%20here.txt?diff",
+    "eevee:ws-1/only%20here.txt#heading",
+    "eevee:ws-1/../notes.txt",
     "eevee:file/notes.txt?workspace=second",
     "eevee:file/notes.txt?workspace=0",
   ].map((path) => ({ path }));
@@ -365,7 +365,7 @@ test("Router and Workers open the same project references without changing immut
     const results = await runRead(invalid, scope);
     for (const result of results) assert.equal(result.error, true, result.text);
     assert.match(results[4]?.text ?? "", /another project/);
-    assert.match(results[5]?.text ?? "", /ambiguous/i);
+    assert.match(results[5]?.text ?? "", /another project/);
     assert.match(results[7]?.text ?? "", /diffs/);
     assert.match(results[8]?.text ?? "", /heading/);
   }

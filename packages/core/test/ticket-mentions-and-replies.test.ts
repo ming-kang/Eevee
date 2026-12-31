@@ -170,7 +170,7 @@ test("listTicketMentions indexes Router links and User annotations/references wi
 
   await f.project.router.send(`\`${withEnvelope.split("\n")[0]}\`\n\n~~~\n${withEnvelope}\n~~~`);
   await waitFor(() => isProjectQuiet(f.project), "sample envelopes settled");
-  await f.project.router.send(`eevee:${firstTicket} and [invalid](eevee:${firstTicket}/0)`);
+  await f.project.router.send(`eevee:${firstTicket}x and [invalid](eevee:${firstTicket}/0)`);
   await waitFor(() => isProjectQuiet(f.project), "malformed links settled");
   assert.deepEqual((await f.project.tickets.mentions(firstTicket)).mentions, all.mentions);
 

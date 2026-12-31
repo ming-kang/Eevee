@@ -18,8 +18,8 @@ export function createLocalPathTool({ config, openAsset }: ReadDeps) {
     async execute({ path }, api, context) {
       try {
         const ref = path.startsWith("eevee:") ? parseEeveeRef(path) : undefined;
+        await checkProjectScope(ref?.projectId, api, context);
         if (ref?.kind === "asset") {
-          await checkProjectScope(ref.projectId, api, context);
           const { opened } = await openToolAsset(openAsset, "local_path", ref, api, context);
           if (opened.kind !== "workingCopy") {
             if (opened.kind === "preview") await opened.reader.close(context);
